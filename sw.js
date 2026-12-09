@@ -1,8 +1,8 @@
 /* Brader 财务目标：没网也能打开。
    有网时永远先拿最新版本，所以上传新版后用户下次打开就是新的；没网或网络太慢才用存好的版本。
    用户的资料在浏览器里，这个文件不会读取或上传任何资料。 */
-const CACHE = "brader-v1";
-const FILES = ["./", "manifest.webmanifest", "icon-192.png", "icon-512.png", "apple-touch-icon.png"];
+const CACHE = "brader-v23";
+const FILES = ["./", "style.css?v=23", "app.js?v=23", "manifest.webmanifest", "icon-192.png", "icon-512.png", "apple-touch-icon.png"];
 
 self.addEventListener("install", e => {
   e.waitUntil(
@@ -34,7 +34,7 @@ async function fresh(req, e) {
     if (res.ok) e.waitUntil(cache.put(key, res.clone()));
     return res;
   });
-  const old = await cache.match(key, { ignoreSearch: true });
+  const old = await cache.match(key, { ignoreSearch: !/[?&]v=/.test(req.url) }); // style.css?v= / app.js?v= 要同一个版本
   if (!old) return net;
   net.catch(() => {});
   // 网站回 404 / 500 这类错误页时，用存好的版本，不要显示错误页
