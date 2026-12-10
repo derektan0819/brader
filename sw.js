@@ -1,8 +1,8 @@
 /* Brader 财务目标：没网也能打开。
    有网时永远先拿最新版本，所以上传新版后用户下次打开就是新的；没网或网络太慢才用存好的版本。
    用户的资料在浏览器里，这个文件不会读取或上传任何资料。 */
-const CACHE = "brader-v23";
-const FILES = ["./", "style.css?v=23", "app.js?v=23", "manifest.webmanifest", "icon-192.png", "icon-512.png", "apple-touch-icon.png"];
+const CACHE = "brader-v25";
+const FILES = ["./", "style.css?v=25", "app.js?v=25", "manifest.webmanifest", "icon-192.png", "icon-512.png", "apple-touch-icon.png"];
 
 self.addEventListener("install", e => {
   e.waitUntil(

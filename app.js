@@ -90,7 +90,7 @@ function toast(t,kind="ok",opt={}){ const root=document.getElementById("toastRoo
   setTimeout(()=>{ if(UNDO&&UNDO.tid===id) UNDO=null; if(!el.isConnected) return; el.classList.add("out"); setTimeout(()=>el.remove(),180); },ms);
   return id; }
 /* 撤销: the last 存入 / 取出 / 更新总额 / 删除记录 can be taken back for 5 seconds (or ⌘Z) */
-let UNDO=null, SAVEV=0;
+let UNDO=null, SAVEV=0, UNDO_N=0;
 const snapState=()=>JSON.stringify({S,goals:GOALS});
 // next（可选）：存好一个，接着问下一个
 // 撤销用的快照：之后存的时候如果跟另一个分页合并过（MGS），撤销要连另一个分页改的一起留着，只拿掉自己这一步
@@ -100,7 +100,8 @@ const undoMix=snap=>{ MGS.forEach(x=>{ try{ const T=loadData(x.cur).d; if(T) sna
 function offerUndo(msg,snap,view,next){ snap=undoMix(snap); const tid=toast(msg+(next?"。"+next.t:""),"ok",{action:"撤销",fn:doUndo,ms:next?7000:5000,next}); if(tid) UNDO={snap,view,ver:SAVEV,tid}; }
 function dropUndo(){ if(!UNDO) return; UNDO=null; document.querySelectorAll("#toastRoot .tact,#toastRoot .tbar").forEach(b=>b.remove()); }
 function doUndo(){
-  if(!UNDO) return false; const u=UNDO; UNDO=null;
+  if(!UNDO) return false; const u=UNDO; UNDO=null; UNDO_N++;
+  const st=$("#pzStage"); if(st) st.remove(); document.querySelectorAll(".flyamt").forEach(e=>e.remove()); // 存钱动画还在播：一起收掉
   const d=JSON.parse(u.snap);
   if($("#shade")) closeSheet();
   S=Object.assign({income:0,expense:0,debt:0,age:30,job:"auto"},d.S||{}); GOALS=(d.goals||[]).map(norm);
@@ -766,6 +767,7 @@ function cleanData(d){
     if(g.roll!=null&&!(plainObj(g.roll)&&isFinite(numIn(g.roll.rest)))) delete g.roll;
     if(g.carry!=null){ const c=g.carry, a=numIn(c&&c.a), b=numIn(c&&c.b); if(plainObj(c)&&YMRE.test(c.ym)&&isFinite(a)&&a>=0&&a<=DATA_MAX) g.carry={ym:c.ym,a,b:isFinite(b)&&b>=0&&b<=DATA_MAX?b:0}; else delete g.carry; } // 对账「补回来」
     if(g.balAt!=null&&!YMDRE.test(g.balAt)) delete g.balAt;
+    if(g.acct!=null){ const a=typeof g.acct==="string"?g.acct.replace(/\s+/g," ").trim().slice(0,30):""; if(a) g.acct=a; else delete g.acct; } // 第 25 轮：钱放在哪里
     if(g.parts!=null){ const ps=cleanParts(g.parts); if(ps) g.parts=ps; else delete g.parts; } // 拆成几样：坏的拿掉；合计跟目标金额要一样
     if(hasParts(g)&&(!partsOn(g).length||!partsFit(g,g.target))){ if(partsOn(g).length&&paidSum(g)>0){ g.target=paidSum(g); partsFit(g,g.target); } else delete g.parts; }
     if(g.trip!=null){ const t=g.trip, n=plainObj(t)?["d","n","p"].map(k=>Math.round(numIn(t[k]))):[]; if(n.length&&n.every(v=>isFinite(v)&&v>=0&&v<=365)) g.trip={d:n[0],n:n[1],p:n[2]}; else delete g.trip; }
@@ -774,11 +776,12 @@ function cleanData(d){
   if("order" in S0) S0.order=Array.isArray(S0.order)?S0.order.filter(x=>typeof x==="string").map(x=>ren[x]||x).filter(x=>x==="debt"||IDRE.test(x)):[];
   goals.forEach(g=>{ if(g.roll&&g.roll.to&&ren[g.roll.to.id]) g.roll.to.id=ren[g.roll.to.id]; });
   // 新的可选栏位（发薪日、每月计划、对账纪录）：认得就留，坏的拿掉，不会让整份资料打不开
+  incClean(S0); // 收入不固定（第 25 轮 A）
   if("balOff" in S0&&!YMRE.test(S0.balOff)) delete S0.balOff;
   if("payday" in S0){ if(/^([1-9]|1\d|2[0-8]|L)$/.test(String(S0.payday))) S0.payday=String(S0.payday); else delete S0.payday; }
   const planBy=b=>{ if(!plainObj(b)) return null; const o={}; Object.keys(b).forEach(k=>{ const n=numIn(b[k]); if(isFinite(n)&&n>=0&&n<=DATA_MAX) o[ren[k]||k]=n; }); return o; };
   if("mplan" in S0){ const P=S0.mplan, by=plainObj(P)&&YMRE.test(P.ym)?planBy(P.by):null;
-    if(!by) delete S0.mplan; else { const pv=plainObj(P.prev)&&YMRE.test(P.prev.ym)?planBy(P.prev.by):null; S0.mplan=pv?{ym:P.ym,by,prev:{ym:P.prev.ym,by:pv}}:{ym:P.ym,by}; } }
+    if(!by) delete S0.mplan; else { const pv=plainObj(P.prev)&&YMRE.test(P.prev.ym)?planBy(P.prev.by):null; S0.mplan=pv?{ym:P.ym,by,prev:{ym:P.prev.ym,by:pv}}:{ym:P.ym,by}; const nd=ndClean(P.nd,ren); if(nd) S0.mplan.nd=nd; } } // nd：第 25 轮，这个月每个目标要多少
   if("checks" in S0){ if(!plainObj(S0.checks)) delete S0.checks;
     else { const o={}; Object.keys(S0.checks).forEach(k=>{ const c=S0.checks[k]; if(!YMRE.test(k)||!plainObj(c)) return; const r={};
         if(plainObj(c.r)) Object.keys(c.r).forEach(id=>{ if(["ok","short","carry","later","skip"].includes(c.r[id])) r[ren[id]||id]=c.r[id]; });
@@ -1420,7 +1423,7 @@ addEventListener("popstate",e=>{ if(NAVSKIP){ NAVSKIP=false; navShow(e.state); i
   NAVPOP=true; try{ if(MENU) closeMenu(); if($("#shade")) closeSheet(); if(DRAWER) setDrawer(false); } finally{ NAVPOP=false; }
   navShow(e.state); });
 let ENTER=true, ENTER_T=0;
-function go(page,id,o){ if(page==="goals"&&!(o&&o.pop)&&VIEW.page!=="goal"&&VIEW.page!=="goals") PZSEG="active"; if(!(o&&o.pop)) navPush(page,id); const tr=pzLeave(page,id,o); if(VIEW.page!==page) PZPREV=VIEW.page; VIEW={page,id:id||null}; ENTER=!tr; if(!isPh()) MEM.clear(); const wasOpen=DRAWER; setDrawer(false); render(); pageTo(0); if(wasOpen) $("#main").focus({preventScroll:true}); if(tr) tr(); }
+function go(page,id,o){ SHEET_AT=performance.now(); /* 第 25 轮：换页后 400ms 内同一个位置的第二下不算（双击不会按到新页面的东西） */ if(page==="goals"&&!(o&&o.pop)&&VIEW.page!=="goal"&&VIEW.page!=="goals") PZSEG="active"; if(!(o&&o.pop)) navPush(page,id); const tr=pzLeave(page,id,o); if(VIEW.page!==page) PZPREV=VIEW.page; VIEW={page,id:id||null}; ENTER=!tr; if(!isPh()) MEM.clear(); const wasOpen=DRAWER; setDrawer(false); render(); pageTo(0); if(wasOpen) $("#main").focus({preventScroll:true}); if(tr) tr(); }
 // 画面出错（资料有问题）不会白屏：显示「资料有问题」，可以还原备份或下载现在的资料
 function render(){ try{ renderPage(); }catch(e){ try{ console.warn("render",e); }catch(x){} renderBad(e); } }
 function dlText(text,fn){ try{ const blob=new Blob([text],{type:"application/json"}), a=document.createElement("a"), url=URL.createObjectURL(blob); a.href=url; a.download=fn; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url),30000); return true; }catch(e){ return false; } }
@@ -1457,7 +1460,7 @@ function openMenu(btn,items){
   const m=document.createElement("div"); m.className="menu"; m.setAttribute("role","menu");
   m.innerHTML=items.map((it,i)=>it==="-"?"<hr>":`<button type="button" role="menuitem" data-i="${i}"${it.danger?' class="danger"':""}>${it.label}</button>`).join("");
   btn.parentElement.appendChild(m); btn.setAttribute("aria-expanded","true"); MENU={m,btn};
-  m.querySelectorAll("[data-i]").forEach(b=>b.onclick=()=>{ const it=items[+b.dataset.i]; closeMenu(); it.act(); });
+  m.querySelectorAll("[data-i]").forEach(b=>b.onclick=()=>{ const it=items[+b.dataset.i]; closeMenu(true); it.act(); });
   m.addEventListener("keydown",e=>{ const bs=[...m.querySelectorAll("button")], i=bs.indexOf(document.activeElement);
     if(e.key==="ArrowDown"){ e.preventDefault(); bs[(i+1)%bs.length].focus(); } else if(e.key==="ArrowUp"){ e.preventDefault(); bs[(i-1+bs.length)%bs.length].focus(); } });
   const f=m.querySelector("button"); if(f) f.focus();
@@ -1477,9 +1480,9 @@ function goalRow(g,s){ return `<div class="growwrap" data-id="${esc(g.id)}">${go
 function goalRowBtn(g,s){ const p=+(s.pct*100).toFixed(1), w=nextWp(g), left=Math.max(0,g.target-g.saved), lt=isLateV(stv(g,s))?" late":"";
   return `<button class="grow" type="button" data-id="${esc(g.id)}">
     <span class="gic" data-t="${esc(g.type)}" aria-hidden="true">${icon(g)}</span>
-    <span class="gmain"><span class="gtop"><span class="gname">${esc(g.name)}</span>${stvPill(g,s)}</span>
+    <span class="gmain"><span class="gtop"><span class="gname">${esc(g.name)}</span>${stTag(Object.assign({},stv(g,s),{rem:0}))}</span>
       <span class="brow"><span class="bar${lt}"><i data-bar="ov-${esc(g.id)}" data-to="${p}" style="width:${p}%"></i>${barTicks(g)}${F_HASI()?"":`<u style="left:${(s.expPct*100).toFixed(1)}%"></u>`}</span><b class="bpct">${pctS(s)}%</b></span>
-      <span class="gsub">截止 ${ymLabel(g.deadline)} · ${s.stale?`上次记一笔：<span class="nw">${dLabel(lastRecD(g))}</span>`:w?`下一站：${esc(w.s)} · 再存 <b>${rm(w.gap)}</b>`:"金额够了"}</span></span>
+      <span class="gsub">截止 ${ymLabel(g.deadline)} · ${w?`下一站：${esc(w.s)} · 再存 <b>${rm(w.gap)}</b>`:"金额够了"}</span></span>
     <span class="gnum g1"><span>${left>0?"还差 "+rm(left):"金额够了"}</span></span></button>`; }
 // 首页要用的资料（手机、电脑、工具页共用）：目标、下一步、现金流、健康检查、时光机
 function ovData(){
@@ -1513,18 +1516,13 @@ function ovData(){
   else if(efLow) ns={tone:"warn",ic:"shield",t:"把救命的钱补回来",d:`救命的钱用掉了一些：现在 ${rm(efLow.saved)} / ${rm(efLow.target)}，排好怎么慢慢补。`,b:"补回来",f:()=>openEFUsed(efLow)};
   else if(debtStuck()&&act.length) ns={tone:"warn",ic:"alert",t:"还款追不上利息",d:"高利息债每月还的钱连利息都不够，债会越滚越大。去还债页看看怎么办。",b:"看还债计划",f:()=>go("debt")};
   else if(expiredGoals.length){ const x=expiredGoals[0]; ns={tone:"warn",ic:"clock",t:`「${esc(x.g.name)}」已经到期`,d:`还差 ${rm(x.g.target-x.g.saved)}。设一个新日期，每月要存的钱会重新算。${expiredGoals.length>1?`另外还有 ${expiredGoals.length-1} 个目标到期。`:""}`,b:"设新日期",f:()=>openEdit(x.g)}; }
-  else if(lateX&&!SK){ const d=lateOf(lateX), nw=lateX.want0-lateX.a0>=.5, low=ownLow(lateX);
-    ns={tone:"warn",ic:"clock",t:`「${esc(lateX.g.name)}」${d===Infinity?"会晚 · 存不够":`会晚 ${durTxt(d)}`}`,d:low?`你自己定的每月 ${rm(lateX.s.budget)} 太少。${lateDo(lateX,F)}`:`照你排的先后，${nw?lateX.a0<1?`这个月轮不到它，要每月 ${rm(lateX.want0)} 才准时`:`它现在每月只分到 ${rm(lateX.a0)}，要 ${rm(lateX.want0)} 才准时`:"后面几个月它会分不够钱"}。${lateDo(lateX,F)}`,b:F.hasI?"调到全部准时":"看怎么改",f:F.hasI?openTune:()=>go("goal",lateX.g.id)}; }
-  else if(worst) ns={tone:"warn",ic:"alert",t:`「${esc(worst.g.name)}」会晚`,d:`照原本的计划现在应该有 ${rm(worst.s.expected)}，补 ${rm(worst.s.expected-worst.g.saved)} 就能准时。`,b:"存钱",f:()=>openQuick(worst.g)};
   else if(fullG) ns={tone:"ok",ic:"check",t:`「${esc(fullG.g.name)}」金额够了`,d:"按「标记完成」收下奖杯，它每月的钱会转给别的目标。",b:"标记完成",f:()=>completeGoal(fullG.g)};
   else if(H.length&&act.length&&!efOpen){ const p=planDebt(), pay=p.each.reduce((a,x)=>a+(x.first||0),0);
     ns={tone:"info",ic:"debt",t:`这个月要还 ${rm(pay)}`,d:`先还「${esc(nmS(H[0].name))}」${p.done?`，预计 ${ymLabel(finYM(p.months))} 还清`:""}。照银行单更新还欠多少，计划才会准。`,b:"更新账单",f:openDebtUpdate}; }
-  else if(stale) ns={tone:"info",ic:"clock",t:`「${esc(stale.g.name)}」该记一笔了`,d:`上次记一笔：${dLabel(lastRecD(stale.g))}。存了钱就记一笔，会不会晚，马上看得到。`,b:"存钱",f:()=>openQuick(stale.g)};
   else if(!S.income) ns={tone:"info",ic:"user",t:"填收入和开销",d:"就能看到每个月够不够存，也能做财务健康检查。",b:"我的资料",f:openProfile};
   else if(bkWarn) ns={tone:"info",ic:"save",t:"该备份了",d:bkTxt+"换电脑、清浏览器之前，先下载备份。",b:"去备份",f:openBackup};
-  else if(near&&!SK) ns={tone:"ok",ic:"check",t:"全部准时",d:`下一个里程碑：「${esc(near.g.name)}」再存 ${rm(near.w.gap)}${near.w.real?"，":" "}${esc(near.w.to)}。`,b:"查看",f:()=>go("goal",near.g.id)};
-  else if(act.length&&!SK) ns={tone:"ok",ic:"check",t:"所有目标金额都够了",d:"按「标记完成」，收下奖杯。",b:"看目标",f:()=>go("goals")};
-  else if(!SK) ns={tone:"info",ic:"target",t:"没有进行中的目标",d:"暂停的和完成的，在「工具」里面找得到。",b:"新目标",f:()=>openAdd("")};
+  else if(near&&!SK&&!lateList().length) ns={tone:"ok",ic:"check",t:"全部准时",d:`下一个里程碑：「${esc(near.g.name)}」再存 ${rm(near.w.gap)}${near.w.real?"，":" "}${esc(near.w.to)}。`,b:"查看",f:()=>go("goal",near.g.id)};
+  else if(act.length&&!SK&&!near) ns={tone:"ok",ic:"check",t:"所有目标金额都够了",d:"按「标记完成」，收下奖杯。",b:"看目标",f:()=>go("goals")};
   return ns||null; };
   let ns=pickNs(false); if(HLATE&&ns&&ns.f===openTune) ns=pickNs(true);
   // 钱不够分的时候，说出真正会发生什么：哪个目标会晚、可以怎么做
@@ -1540,7 +1538,7 @@ function ovData(){
     const base=Math.max(surplus,allNeed,1), use=surplus>0?Math.round(allNeed/surplus*100):null;
     const allTxt=dNeed>=1?`要全部同时存，加上多还高利息债 ${rm(dNeed)}，每月要 ${rm(allNeed)}`:`要全部同时存，每月要 ${rm(monthly)}`, dSlow=F.DI&&F.DI.want0-F.DI.a0>=.5?"只是还债分到的钱比较少，会慢一点还清。":"";
     flow=`<div class="flowhead"><div><span class="l">每月盈余</span><b>${tk("ov-sur",surplus)}</b></div>${use!=null&&use>100&&!LATE.length?`<div class="r"><span class="l">照先后顺序</span><b class="gd">全部准时</b></div>`:`<div class="r"><span class="l">${dNeed>=1?"目标和还债用掉":"目标用掉"}</span><b class="${use!=null&&use<=100?"gd":"wn"}">${use==null?"—":tk("ov-use",use,"pct")}</b></div>`}</div>
-      <p class="sub">净收入 ${rm(S.income)} − 开销 ${rm(S.expense)} · <button class="linkbtn" type="button" id="ovSpend">帮我算开销</button></p>
+      <p class="sub">${incLbl()} ${rm(S.income)} − 开销 ${rm(S.expense)} · <button class="linkbtn" type="button" id="ovSpend">帮我算开销</button></p>
       ${flowBeamHTML(F)}
       <div class="alloc">${flowParts(F).map(p=>`<span title="${esc(p.n)}" style="width:${(p.a/base*100).toFixed(2)}%;background:${p.c}"></span>`).join("")}</div>
       ${forderHTML(F)}
@@ -1579,21 +1577,21 @@ function renderOverview(){
   const HF=heroFocus(C);
   $("#main").innerHTML=`
     <div class="phead"><div><h1>首页</h1><div class="meta"><span>${new Date().getFullYear()}年${new Date().getMonth()+1}月${new Date().getDate()}日</span><span>${act.length} 个目标进行中</span></div></div></div>
-    ${act.length||liveDebts().length?`<section class="card hero dhero${HF.ring?" mhero":""}" id="pzHero">
+    ${GOALS.length||liveDebts().length?`<section class="card hero dhero${HF.ring||HF.alldone?" mhero":""}" id="pzHero">
       ${heroRing(HF,C,0)}
       <div class="dh-main">${heroBadge(HF)}<span class="pz-l">${HF.l}</span><b class="pz-big${HF.txt?" tx":""}" id="pzBig">${heroBig(HF)}</b>${HF.s?`<span class="pz-s">${HF.s}</span>`:""}${heroGap(HF,C)}${heroRows(HF)}${heroSteps(HF)}${heroFoot(HF,C)}</div>
       ${heroCta(HF,0)}</section>`:""}
     ${homeTodoHTML(ns,0)}
     ${act.length?`<section class="card"><div class="chead"><div><h2>进行中的目标</h2>${totHTML(C)}${F_HASI()?"":`<p class="sub">${LIGHT?"深色":"白色"}细线是「照计划现在应该到这里」</p>`}</div><button class="linkbtn" type="button" id="ovAll">全部目标 ›</button></div>
-      <div class="glist">${stats.map(({g,s})=>goalRow(g,s)).join("")}</div></section>`
-    :`<section class="card"><p style="margin:0">没有进行中的目标。暂停的和完成的，在「目标」页上面的「暂停」「完成」。</p></section>`}
-    <p class="note">回报率是假设情景，用来做规划，不是保证。${storageNote()}${bkWarn?` <span class="wn">${bkTxt}</span> <button class="linkbtn" type="button" id="ovBak">去备份</button>`:bkTxt}</p>`;
+      <div class="glist">${stats.slice(0,5).map(({g,s})=>goalRow(g,s)).join("")}</div>${stats.length>5?`<p class="gmore"><button class="linkbtn" type="button" id="ovAll2">全部 ${stats.length} 个 ›</button></p>`:""}</section>`
+    :""}
+    ${freeHTML(0)}${yrCardHTML()}<p class="note">回报率是假设情景，用来做规划，不是保证。${storageNote()}${bkWarn&&!(ns&&ns.b==="去备份")?` <span class="wn">${bkTxt}</span> <button class="linkbtn" type="button" id="ovBak">去备份</button>`:bkTxt}</p>`;
   if(ns&&$("#nsBtn")) $("#nsBtn").onclick=ns.f; bindHTodo(); if($("#pzCta")){ $("#pzCta").onclick=HF.f; bindHero(HF); }
   $("#main").querySelectorAll(".grow").forEach(b=>b.onclick=()=>go("goal",b.dataset.id));
   $("#main").querySelectorAll("[data-pz]").forEach(b=>b.onclick=()=>openOvPanel(b.dataset.pz,C));
-  bindQuick(); bindCheck();
+  bindQuick(); bindCheck(); bindFree();
   const on=(id,f)=>{ const el=$(id); if(el) el.onclick=f; };
-  on("#ovAll",()=>go("goals")); on("#ovBak",openBackup);
+  on("#ovAll",()=>go("goals")); on("#ovAll2",()=>go("goals")); on("#ovBak",openBackup);
 }
 
 /* ================= 我的目标 ================= */
@@ -1603,13 +1601,13 @@ function renderGoals(){
   const act=activeSorted(), vis=visOrder(), F=flowView();
   $("#main").innerHTML=`
     <div class="phead"><div><h1>目标</h1><div class="meta"><span>${act.length} 个进行中</span><span>${vis.length>1?"拖动卡片排先后：每个月的钱，排前面的先拿够":"点一个目标看详细计划"}</span></div></div>
-      <div class="acts"><button class="btn pri" type="button" id="gAdd">${svgI("plus")}新目标</button></div></div>${gSegHTML("active")}
+      <div class="acts"><button class="btn ghost" type="button" id="gAdd">${svgI("plus")}新目标</button></div></div>${gSegHTML("active")}
     ${act.length?`${orderNoteHTML(F)}<div class="gcards" id="gOrder" aria-describedby="rkHelp">${vis.map((id,i)=>{ if(id===DROW) return debtCardHTML(F,i);
       const g=GOALS.find(x=>x.id===id), s=stat(g), left=Math.max(0,g.target-g.saved), mi=mInfo(g);
       return `<div class="gcwrap" data-id="${esc(g.id)}"><button class="card gcard tilt" type="button" data-id="${esc(g.id)}">${glareHTML}
         <span class="top"><span class="rk" data-rk aria-hidden="true">${i+1}</span><span class="gic" aria-hidden="true">${icon(g)}</span><span style="min-width:0;flex:1"><span class="gname">${esc(g.name)}</span><small>${TYPE_LABEL[g.type]} · 截止 ${ymLabel(g.deadline)}</small></span></span>
         <span class="mid"><span class="ring sm${isLateV(stv(g,s,F))?" late":""}">${gauge(s.pct,"gc-"+g.id,ringTicks(g))}<span class="ring-c"><b>${pctS(s)}%</b></span></span>
-          <span class="kv"><span class="k">已存</span><span class="v">${rm(g.saved)}</span><span class="k">还差</span><span class="v">${left>0?rm(left):"金额够了"}</span><span class="k">这个月还要存</span><span class="v">${isExp(g,s)?'<span class="wn">已到期</span>':left<=0?"—":mi.rest>0?rm(mi.rest):mi.share>0?"存好了":'<span class="wn">轮不到</span>'}</span>${!isExp(g,s)&&left>0&&mi.under&&mi.share>=1?`<span class="kvn wn">${isLateV(stv(g,s,F))?"只":"先"}分到 ${rm(mi.share)}${isLateV(stv(g,s,F))?"，所以会晚":"，后面会补上"}</span>`:""}</span></span>
+          <span class="kv"><span class="k">已存</span><span class="v">${rm(g.saved)}</span><span class="k">还差</span><span class="v">${left>0?rm(left):"金额够了"}</span><span class="k">这个月还要存</span><span class="v">${isExp(g,s)?'<span class="wn">已到期</span>':left<=0?"—":mi.rest>0?rm(mi.rest):mi.share>0?"存好了":isLateV(stv(g,s,F))?'<span class="wn">轮不到</span>':"轮不到"}</span>${!isExp(g,s)&&left>0&&mi.under&&mi.share>=1?`<span class="kvn${isLateV(stv(g,s,F))?" wn":""}">${isLateV(stv(g,s,F))?"只":"先"}分到 ${rm(mi.share)}${isLateV(stv(g,s,F))?"，所以会晚":"，后面会补上"}</span>`:""}</span></span>
         <span class="gcfoot"><span data-lt="full">${stvPill(g,s,F)}</span>${s.stale?` <span class="warnline stl">上次记一笔：<span class="nw">${dLabel(lastRecD(g))}</span></span>`:""}</span></button>${qaddBtn(g,true)}</div>`; }).join("")}
       <button class="card gcard add" type="button" id="gAdd2">${svgI("plus")}新目标</button></div><p class="vh" id="rkHelp">按住卡片拖动排先后；用键盘的话，按 Alt 加上下键。</p>${vis.length>1?askHint("order"):""}`
     :`<section class="card empty"><div class="big">${svgI("target")}</div><h2>还没有进行中的目标</h2><p>写一句你想完成的事，系统会帮你算每个月要存多少。</p><p><button class="btn pri" type="button" id="gAdd3">${svgI("plus")}新目标</button></p></section>`}`;
@@ -1630,7 +1628,7 @@ function renderGoalsPc(cur){ const L=gLists()[cur], wins=Array.isArray(S.debtWin
     return `<div class="card pcard"><div class="who"><span class="gic" aria-hidden="true">${icon(g)}</span><div style="min-width:0"><b>${esc(g.name)}</b><div class="sub" style="margin:2px 0 0">${sub}</div></div></div>
       <div class="acts"><button class="btn ghost sm" type="button" data-view="${esc(g.id)}">查看</button>${cur==="paused"?`<button class="btn pri sm" type="button" data-resume="${esc(g.id)}">恢复</button>`:""}</div></div>`; };
   $("#main").innerHTML=`<div class="phead"><div><h1>目标</h1><div class="meta"><span>${cur==="paused"?"暂停的目标不算进每月要存的钱，也不会显示会晚。存了的钱还在。":"存够了、按了「标记完成」的目标"}</span></div></div>
-      <div class="acts"><button class="btn pri" type="button" id="gAdd">${svgI("plus")}新目标</button></div></div>${gSegHTML(cur)}
+      <div class="acts"><button class="btn ghost" type="button" id="gAdd">${svgI("plus")}新目标</button></div></div>${gSegHTML(cur)}
     ${L.length?`<div class="list">${L.map(card).join("")}</div>`:emptyHTML(cur,cur==="done"?"目标存够了，在目标页面的「更多操作」按「标记完成」，它就会出现在这里。":"有些目标暂时不想存，可以在目标页面的「更多操作」按「暂停目标」，以后再拿出来。")}
     ${cur==="done"&&(L.length||wins)?`<p class="note morelinks"><button class="linkbtn" type="button" data-go="done">看成就墙 ›</button></p>`:""}`;
   $("#gAdd").onclick=()=>openAdd("");
@@ -1650,7 +1648,7 @@ function debtCardHTML(F,i){ const x=F.DI, H=hiDebts(); if(!x) return "";
     <span class="top"><span class="rk" data-rk aria-hidden="true">${i+1}</span><span class="gic" aria-hidden="true">${icon("💳","debt")}</span><span style="min-width:0;flex:1"><span class="gname">多还高利息债</span><small>${H.length} 笔超过 ${DEBT_HI}% 利息 · 还欠 ${rm(H.reduce((a,d)=>a+d.bal,0))}</small></span></span>
     <span class="mid"><span class="kv"><span class="k">每月多还</span><span class="v">${rm(x.need)}</span><span class="k">这个月分到</span><span class="v${x.wait0?" wt":short?" wn":""}" data-da>${x.wait0?"救命的钱存满后开始":rm(x.p0)}</span><span class="k">预计还清</span><span class="v">${when}</span></span></span>
     <span class="gcfoot" data-lt="dcard">${x.wait0?"":short?'<span class="pill warn">分不够</span>':""}</span></button>
-    <button class="qadd oncard" type="button" data-debtx>改金额</button></div>`; }
+    <button class="qadd oncard" type="button" data-debtx>改每月多还</button></div>`; }
 
 /* ================= 拖动排先后 =================
    电脑：按住卡片拖（移动超过 6px 才算拖，不然就是点开）。手机：长按 0.42 秒再拖；在那之前手指动了，就当作滑页面或左滑暂停。
@@ -1709,17 +1707,17 @@ function commitOrder(now,before){ const snap=undoSnap(), view={page:VIEW.page,id
   setVisOrder(now); if(hiDebts().length) rebaseDebt(); save(); render();
   offerUndo(e1>0&&e1>e0?"救命的钱排到后面了。Brader 的顺序：救命的钱排第一，每个月先分给它"
     :d1>d0&&goalAbove(now,d1)?`多还高利息债排到后面了。Brader 的顺序：先还清超过 ${DEBT_HI}% 利息的债，再存其他目标`:"先后顺序已更新",snap,view); }
-function openDebtX(){ const auto=debtAuto(), cur=debtXOf(), set=typeof S.debtX==="number";
+function openDebtX(){ const auto=debtAuto(), auto12=debtAuto12(), cur=debtXOf(), set=typeof S.debtX==="number";
   modal({title:"每月多还多少？",sub:"高利息债除了最低还款，每个月再多还这么多。排在它后面的目标，拿剩下的钱。",form:"dxForm",
     body:`<div class="field" id="fDX"><label for="dxAmt">每月多还</label><div class="inp"><span>RM</span><input id="dxAmt" type="number" inputmode="decimal" min="0" step="any" value="${Math.round(cur)}"></div><div class="ferr"></div></div>
-      <p class="sub" id="dxOut" aria-live="polite" style="margin:0 0 10px"></p><p class="sub" style="margin:0">默认是 12 个月还清要多还的钱：<b>${rm(auto)}</b>。${set?` <button class="linkbtn" type="button" id="dxAuto">用默认</button>`:""}</p>`,
+      <p class="sub" id="dxOut" aria-live="polite" style="margin:0 0 10px"></p><p class="sub" style="margin:0">${auto12>auto?`12 个月还清要每月多还 ${rm(auto12)}，比你每月盈余多，所以默认先用全部盈余：<b>${rm(auto)}</b>。`:`默认是 12 个月还清要多还的钱：<b>${rm(auto)}</b>。`}${set?` <button class="linkbtn" type="button" id="dxAuto">用默认</button>`:""}</p>`,
     foot:`<button class="btn ghost" type="button" id="dxNo">取消</button><button class="btn pri" type="submit" id="dxOk">保存</button>`,focus:"#dxAmt",
     onMount:()=>{ $("#dxNo").onclick=closeSheet;
       const out=()=>{ const v=parseFloat($("#dxAmt").value); if(!(v>=0)){ $("#dxOut").textContent=""; return; } const F=flowSim({debtX:v}), D=F.DI, L=F.items.filter(x=>lateOf(x)>=1);
         $("#dxOut").innerHTML=D?`${isFinite(D.fin)?`照这个金额，预计 <b>${ymLabel(finYM(D.fin))}</b> 还清`:'<span class="wn">照这个金额还不清</span>'}${L.length?`；${L.slice(0,3).map(x=>itemName(x.id)).join("、")}${L.length>3?" 等":""}会变晚`:""}。`:""; };
       $("#dxAmt").addEventListener("input",()=>{ fieldErr("#fDX",""); out(); }); out();
       const done=(msg,snap,view)=>{ rebaseDebt(); save(); closeSheet(); render(); offerUndo(msg,snap,view); };
-      const ab=$("#dxAuto"); if(ab) ab.onclick=()=>{ const snap=undoSnap(), view={page:VIEW.page,id:VIEW.id}; delete S.debtX; done("每月多还改回默认：12 个月还清",snap,view); };
+      const ab=$("#dxAuto"); if(ab) ab.onclick=()=>{ const snap=undoSnap(), view={page:VIEW.page,id:VIEW.id}; delete S.debtX; done(auto12>auto?"每月多还改回默认：全部盈余":"每月多还改回默认：12 个月还清",snap,view); };
       $("#dxForm").onsubmit=e=>{ e.preventDefault(); const r=readNum("#dxAmt",{required:true,min:0,label:"金额"}); if(r.err){ fieldErr("#fDX",r.err); $("#dxAmt").focus(); return; }
         const snap=undoSnap(), view={page:VIEW.page,id:VIEW.id}; S.debtX=Math.round(r.v); done(`每月多还改成 ${rm(S.debtX)}`,snap,view); };
     }}); }
@@ -1768,17 +1766,18 @@ function openQuick(g,opt){ const ph=isPh(), pick=!!(opt&&opt.pick)&&activeSorted
             :`<button type="button" class="qamt${full?" full":""}" data-qa="${a.v}" aria-pressed="${a.v===sel}">${a.top?`<span>${a.top}</span>`:""}<b${a.raw?" data-nomask":""}>${a.l}</b><span>${pc}</span></button>`; };
         return `<div class="qamts${R.length===3?" c3":""}" role="group" aria-label="选一个金额">${W?qb(W,1):""}${R.map(a=>qb(a)).join("")}</div>`; })()}
       <div class="field" id="fQ" style="margin-bottom:6px"><label for="qAmt">其他金额</label><div class="qother"><div class="inp"><span>RM</span><input id="qAmt" type="number" inputmode="decimal" min="0" step="any" placeholder="例如 300" autocomplete="off"${ph?' enterkeyhint="done"':""}></div></div><div class="ferr"></div></div>
-      <p class="sub" style="margin:2px 0 12px">日期记今天。<button class="linkbtn" type="button" id="qMore">取出、改总额、换日期 ›</button></p>`,
+      <p class="sub" style="margin:2px 0 12px">日期记今天。<button class="linkbtn" type="button" id="qMore">取出、改总额、换日期 ›</button></p><p class="sub bnq"><button class="linkbtn" type="button" id="qBonus">这是花红或额外的钱？帮我分 ›</button></p>`,
     foot:ph?`<div class="pz-hb"><p class="pz-sel" id="qSel" aria-live="polite"></p>${holdHTML("qHold","按住","存钱")}<p class="pz-tip" id="qTip" aria-live="polite"></p></div>`:`<button class="btn ghost" type="button" id="qNo">取消</button><button class="btn pri" type="submit" id="qOk">存钱</button>`,
-    focus:isPh()?"#sheetRoot .qamt":"#qAmt", // 电脑版焦点放在输入框；空的时候按 Enter 不会存
+    focus:isPh()||!A.some(a=>a.v===sel)?"#sheetRoot .qamt":`#sheetRoot .qamt[data-qa="${sel}"]`, // 电脑也从金额开始（跟画面的顺序一样）；输入框照旧在下面，空的时候按 Enter 不会存
     onMount:()=>{
-      $("#qMore").onclick=()=>openUpdate(g); if($("#qSwitch")) $("#qSwitch").onclick=()=>openGoalPick(g.id);
+      $("#qMore").onclick=()=>openUpdate(g); $("#qBonus").onclick=()=>{ const v=parseFloat($("#qAmt").value); openBonus({amt:v>0?v:null}); }; if($("#qSwitch")) $("#qSwitch").onclick=()=>openGoalPick(g.id);
       const pv=v=>qPrev($("#qPrev"),g,v>0?savedAfter(g,{id:"__p",d:today(),a:v,k:"add"}):null,{rest:base,done:mDone});
       if(ph){
         const paint=()=>{ const typed=!!$("#qAmt").value.trim(), full=sel>0&&g.saved+sel>=g.target-1e-9; pv(sel);
           $("#sheetRoot").querySelectorAll("[data-qa]").forEach(b=>b.setAttribute("aria-pressed",String(!typed&&+b.dataset.qa===sel)));
           $("#qSel").innerHTML=sel>0?`<b>${rmAmt(sel)}</b><span>${full?'<span class="gd">→ 100% ✓ 存够</span>':`→ ${pctStep(g,g.saved+sel)}%`}</span>`:"<span>选一个金额 ↑</span>";
-          if(TAP) $("#qHold").textContent=sel>0?`存 ${rmAmt(sel)}`:"存钱"; else $("#qHold").setAttribute("aria-label",sel>0?`按住不放，把 ${rmAmt(sel)} 存进「${g.name}」`:"先选一个金额"); };
+          const hb=$("#qHold"), no=!(sel>0); hb.classList.toggle("pz-nosel",no); hb.setAttribute("aria-disabled",String(no)); { const hc=hb.querySelector(".pz-hc"); if(hc) hc.innerHTML=no?"<b>先选</b><b>金额</b>":"<b>按住</b><b>存钱</b>"; }
+          if(TAP) $("#qHold").textContent=sel>0?`存 ${rmAmt(sel)}`:"先选金额"; else $("#qHold").setAttribute("aria-label",sel>0?`按住不放，把 ${rmAmt(sel)} 存进「${g.name}」`:"先选一个金额"); };
         $("#sheetRoot").querySelectorAll("[data-qa]").forEach(b=>b.onclick=()=>{ sel=+b.dataset.qa; $("#qAmt").value=""; fieldErr("#fQ",""); $("#qTip").textContent=""; paint(); });
         $("#qAmt").addEventListener("input",()=>{ fieldErr("#fQ",""); $("#qTip").textContent=""; const v=cent(parseFloat($("#qAmt").value)); sel=v>0?v:null; paint(); });
         $("#qForm").onsubmit=e=>{ e.preventDefault(); $("#qAmt").blur(); };
@@ -1808,7 +1807,7 @@ function heroSnap(){ const b=VIEW.page==="overview"?$("#pzBig [data-tk]"):null; 
 function heroRender(H){ if(H) MEM.set("pz-n",NaN); render(); if(!H||VIEW.page!=="overview") return; // 大卡的数字由这里来数（不跟平常换页的动画一起跑）
   const h=$("#pzHero"), big=$("#pzBig"), b=big&&big.querySelector("[data-tk]"); if(!h||!b) return;
   const tb=$("#topbar"), tab=$("#tabbar"), top=isPh()&&tb?tb.getBoundingClientRect().bottom:0, bot=isPh()&&tab&&tab.offsetHeight?tab.getBoundingClientRect().top:innerHeight, r=big.getBoundingClientRect();
-  if(r.top<top||r.bottom>bot) h.scrollIntoView({block:"start",behavior:REDUCE.matches?"auto":"smooth"});
+  if(r.top<top||r.bottom>bot){ let n=0; const sc=()=>{ if($("#shade")&&++n<20){ setTimeout(sc,50); return; } const e=$("#pzHero"); if(e&&VIEW.page==="overview") e.scrollIntoView({block:"start",behavior:REDUCE.matches?"auto":"smooth"}); }; sc(); } // 小窗口还在关，等它关好再卷，不然平滑卷会被打断
   const v1=+b.dataset.to, l1=(($("#pzHero .pz-l")||{}).textContent||""), f=FMT[b.dataset.f||"rm"]; if(l1!==H.l||!isFinite(v1)||Math.abs(v1-H.v)<.5){ b.textContent=f(v1); return; }
   tween(H.v,v1,400,v=>{ b.textContent=f(v); });
   setTimeout(()=>{ if(!big.isConnected) return; big.classList.add("pz-flash"); setTimeout(()=>big.classList.remove("pz-flash"),320); },REDUCE.matches?0:400); }
@@ -1818,16 +1817,21 @@ function quickDeposit(g,v,from){
   g.log.push({id:uid(),d:today(),a:v,k:"add",n:""}); recomputeSaved(g); save(); askSafe();
   closeSheet();
   const id=g.id, done=g.saved>=g.target&&g.status==="active", hit=!done&&wpN(g.saved)>wb?wps[wpN(g.saved)-1]:null;
-  const land=quiet=>{
-    if(done){ if(!quiet) buzz("full"); completeGoal(g,snap,view,quiet); return; }
+  // 有动画的时候，撤销在钱存进去的那一刻就给，飞的数字 / 存钱画面照样播；播完之前按了撤销，就不再画回去（以前要等动画播完：电脑 0.86 秒、手机 1.7 秒）
+  const n0=UNDO_N, nx0=done?null:nextUp(g), nx=nx0&&Object.assign({},nx0,{fn:()=>{ const st=$("#pzStage"); if(st) st.dispatchEvent(new Event("pointerdown")); nx0.fn(); }});
+  const msg=`存好了 ${rmAmt(v)}，「${g.name}」`+(done?"存满了":`现在 ${pctOf(g,g.saved)}%`+(hit?`，${hit.hit}`:"")+freeGain(v));
+  let sn=snap, offered=false;
+  const early=()=>{ offered=true; offerUndo(msg,snap,view,nx); if(UNDO&&UNDO.snap) sn=UNDO.snap; };
+  const land=quiet=>{ if(UNDO_N!==n0) return;
+    if(done){ if(!quiet) buzz("full"); completeGoal(g,sn,view,quiet); return; }
     heroRender(H0);
     const t=quickTarget(id), hr=$("#main .hero .ring"); if(!quiet){ bump(t); if(hr!==t) bump(hr); sfx(hit?"milestone":"coin"); if(hit) buzz("ms"); }
-    offerUndo(`存好了 ${rmAmt(v)}，「${g.name}」现在 ${pctOf(g,g.saved)}%`+(hit?`，${hit.hit}`:""),snap,view,nextUp(g));
+    if(!offered) offerUndo(msg,snap,view,nx);
     if(hit&&t&&!quiet){ const b=t.getBoundingClientRect(); milestoneBurst(b.left+b.width/2,b.top+b.height/2); }
   };
-  if(pzMotion()&&from){ pzDepositStage(g,v,s0,done,hit,from,()=>land(true)); return; }
+  if(pzMotion()&&from){ early(); pzDepositStage(g,v,s0,done,hit,from,()=>land(true)); return; }
   const tgt=fxOn()&&from?quickTarget(id):null;
-  if(tgt) flyAmount("+"+rm(v),from,tgt,()=>land()); else land();
+  if(tgt){ early(); flyAmount("+"+rm(v),from,tgt,()=>land()); } else land();
 }
 // the amount flies in an arc from where you tapped into the goal's number, then the numbers roll up
 function flyAmount(text,from,toEl,cb){
@@ -1841,6 +1845,54 @@ function flyAmount(text,from,toEl,cb){
     a.onfinish=fin; }catch(e){ fin(); return; }
   setTimeout(fin,1200);
 }
+
+/* ================= 自由天数：存下的钱，万一没有收入也能生活几天 =================
+   存下的钱 = 进行中和暂停的目标户口里的钱（inAcct：拆成几样、已经付出去的不算）；完成的目标当作钱已经用掉，不算。
+   第 25 轮：完成了的「救命的钱」例外，钱还在户口里，照算。
+   每天开销 = 每月总开销 × 12 ÷ 365（总开销已经包括每月还债）。没填开销就请他填。不存任何新资料。 */
+const FREE_MS=[[7,"1 个星期"],[365/12,"1 个月"],[365/4,"3 个月"],[365/2,"半年"],[365,"1 年"],[730,"2 年"],[1095,"3 年"],[1825,"5 年"],[3650,"10 年"]];
+function freeInfo(){ const tot=r2(GOALS.filter(g=>g.status!=="done"||g.type==="emergency").reduce((a,g)=>a+inAcct(g),0)), E=S.expense>0?S.expense:0;
+  if(!E) return {E:0,tot,d:0};
+  const day=E*12/365, at=m=>m[0]*day, d=Math.floor(tot/day+1e-6), nx=FREE_MS.find(m=>tot<at(m)-.005)||null, pv=[...FREE_MS].reverse().find(m=>tot>=at(m)-.005)||null;
+  const lo=pv?at(pv):0, p=nx?Math.max(0,Math.min(100,(tot-lo)/(at(nx)-lo)*100)):100;
+  return {E,tot,day,d,nx,pv,need:nx?Math.max(1,Math.ceil(at(nx)-tot)):0,p:+p.toFixed(1)}; }
+// 天数换成好懂的说法：28 天以下不用；一年以内讲到半个月；一年以上讲几年几个月
+function freeHum(d){ if(!(d>=28)) return "";
+  if(d<365){ const h=Math.min(12,Math.round(d/(365/12)*2)/2), n=Math.floor(h); return h>=12?"大约 1 年":"大约 "+n+" 个"+(h>n?"半":"")+"月"; }
+  let y=Math.floor(d/365), m=Math.round((d-y*365)/(365/12)); if(m>=12){ y++; m=0; } return `大约 ${y} 年${m?` ${m} 个月`:""}`; }
+const freeNum=d=>fmtMoney(d,{sym:false});
+// 第 25 轮 R：工具「看我的钱」里的自由天数（首页 0 天不放，这里一直找得到）
+const freeToolLi=li=>{ if(!GOALS.length) return ""; const F=freeInfo(); return li("tFree","sun","自由天数",F.E?"万一没有收入，存下的钱能撑多久":"填开销才算得到",F.E?freeNum(F.d)+" 天":""); };
+document.addEventListener("click",e=>{ const b=e.target&&e.target.closest&&e.target.closest("#tFree"); if(b) openFree(); });
+// 首页的卡（电脑、手机一样，在「下一步」下面、目标列表上面）
+function freeHTML(PH){ const F=freeInfo(), cls=`card freec${PH?" mt":""}`; if(!(F.d>=1)||!activeSorted().length) return ""; // 第 25 轮 R
+  if(!F.E) return `<section class="${cls}" id="freeC" aria-labelledby="frL"><div class="fr-hit fr-no"><span class="fr-l" id="frL">自由天数</span><span class="fr-s">填每个月的开销，就知道存下的钱，万一没有收入能让你生活多少天。</span></div><button class="btn ghost sm" type="button" id="frSet">填开销</button></section>`;
+  const hum=HIDE?"":freeHum(F.d), s=F.d<1?"存下的钱还不够生活一天。每存一笔，这个数字就会往上跳。":`万一没有收入，存下的钱也能让你生活这么久${hum?` · ${hum}`:""}`;
+  return `<section class="${cls}" id="freeC" aria-labelledby="frL"><button class="fr-hit" type="button" id="frOpen" aria-describedby="frS"><span class="fr-l" id="frL">你的自由天数</span><b class="fr-big">${tk("free",F.d,"num")}<span class="fr-u">天</span></b><span class="fr-s" id="frS">${s}</span></button>
+    <div class="fr-nx">${F.nx?`<span>下一站 <b>${F.nx[1]}</b> · 再存 ${rm(F.need)}</span><span class="bar" aria-hidden="true"><i data-bar="fr-nx" data-to="${F.p}" style="width:${F.p}%"></i></span>`:`<span><b>超过 10 年了</b> · 很稳</span>`}</div></section>`; }
+function bindFree(){ const o=$("#frOpen"); if(o) o.onclick=openFree; const s=$("#frSet"); if(s) s.onclick=openProfile; }
+// 点开：怎么算、一站一站、怎样让它变多
+function openFree(){ const F=freeInfo(); if(!F.E){ openProfile(); return; }
+  const at=m=>m[0]*F.day, j=F.nx?FREE_MS.indexOf(F.nx):FREE_MS.length, hum=HIDE?"":freeHum(F.d);
+  const rows=FREE_MS.filter((m,i)=>i<=j+2).map(m=>{ const ok=F.tot>=at(m)-.005, nx=m===F.nx;
+    return `<li class="${ok?"on":nx?"nx":""}"><span class="frk" aria-hidden="true">${ok?svgI("check"):""}</span><b>${m[1]}</b><span class="frv">${ok?"做到了":`${nx?"下一站 · ":""}还差 ${rm(Math.ceil(at(m)-F.tot))}`}</span></li>`; }).join("");
+  const unit=F.day<100?100:F.day<1000?1000:10000, per=Math.round(unit/F.day*10)/10;
+  const cut=F.E>=600?200:F.E>=200?Math.round(F.E/40)*10:0, dCut=cut?Math.floor(F.tot/((F.E-cut)*12/365)+1e-6):0;
+  modal({title:"自由天数",sub:"万一明天没有收入，存下的钱能让你生活多少天",cls:"frmodal",
+    body:`<div class="frm"><b class="fr-big">${freeNum(F.d)}<span class="fr-u">天</span></b>${hum?`<span class="fr-s">${hum}</span>`:""}</div>
+      <p class="sub frhow">存下的钱 <b>${rm(F.tot)}</b> ÷ 每天开销 <b>${rm(F.day)}</b>（每月 ${rm(F.E)} × 12 ÷ 365）</p>
+      <h3 class="frh">一站一站</h3><ol class="frl">${rows}</ol>
+      <h3 class="frh">让它变多</h3>
+      <ul class="frw"><li><b>多存一点</b>：每存 ${rm(unit)}，多 ${per} 天。</li>${cut&&dCut>F.d?`<li><b>少花一点</b>：每月开销少 ${rm(cut)}，同样的钱就能撑 ${freeNum(dCut)} 天。 <button class="linkbtn" type="button" id="frSpend">帮我算开销</button></li>`:""}</ul>
+      <p class="note frnote">算进去的：进行中和暂停的目标户口里的钱，包括救命的钱和退休的钱。救命的钱存满、标记完成了也照算，钱还在户口里。其他完成了的目标当作钱已经用掉，不算。<br>这不是财务自由：财务自由是被动收入够付每个月的开销。自由天数是万一明天没有收入，你还能撑多久。</p>`,
+    foot:`<button class="btn ghost" type="button" id="frEdit">改每月开销</button><button class="btn pri" type="button" id="frOk">知道了</button>`,
+    focus:"#frOk",
+    onMount:()=>{ $("#frOk").onclick=closeSheet; $("#frEdit").onclick=openProfile; const sp=$("#frSpend"); if(sp) sp.onclick=()=>openSpend(); }}); }
+// 存钱成功的提示多一句：多了几天（不到一天讲几小时）自由。没填开销、遮住金额时不讲
+function freeGain(v){ if(HIDE||!(S.expense>0)||!(v>0)) return ""; const x=v/(S.expense*12/365);
+  if(x>=1) return `，多了 ${Math.floor(x)} 天自由`; const h=Math.round(x*24); return h>=1?`，多了 ${h} 小时自由`:""; }
+// 测试用（网址有 ?t=1 才有）；不动共用的 __B
+if(/[?&]t=1(&|$)/.test(location.search)) window.__FREE={freeInfo,freeGain,freeHum,quickDeposit,closeSheet};
 
 /* ================= 时光机：拖到未来，看每个目标那时存到哪里 ================= */
 let TMN=null, TMRAF=0;
@@ -1931,8 +1983,11 @@ function todoHTML(g,s,steps){
 function lateFixOf(g,s){ s=s||stat(g); if(g.status!=="active"||g.saved>=g.target||isExp(g,s)) return null; const V=stv(g,s); if(!isLateV(V)) return null;
   const F=flowView(); if(!V.own&&(!F.hasI||mAlloc().sur<1)) return null;
   const x=F.items.find(y=>y.id===g.id), fix=V.d===Infinity||!x?null:fixDueC(g,flowWhen(x)), rk=visOrder().indexOf(g.id)+1;
-  const b=(fix?`<button class="btn ghost sm" type="button" id="tdDue" data-ym="${fix}">改期限到 ${ymLabel(fix)}</button>`:"")+(V.own?`<button class="btn ghost sm" type="button" id="tdEdit">改每月金额</button>`:rk>1?`<button class="btn ghost sm" type="button" id="tdOrd">排前面</button>`:"");
+  const b=(fix?`<button class="btn pri sm" type="button" id="tdDue" data-ym="${fix}">改期限到 ${ymLabel(fix)}</button>`:"")+(V.own?`<button class="btn ghost sm" type="button" id="tdEdit">改每月金额</button>`:rk>1?`<button class="btn ghost sm" type="button" id="tdOrd">排前面</button>`:"");
   return {b:b||`<button class="btn ghost sm" type="button" id="tdTune">一次调到全部准时</button>`}; }
+// 第 25 轮 S：「怎么修」→ 「这个月要做的事」那一行（手机先换到「这个月」分页），焦点放在主按钮
+function gotoFix(){ const f=()=>{ const t=$("#todo"), b=$("#tdDue")||$("#tdOrd")||$("#tdEdit")||$("#tdTune"); if(!t) return; t.scrollIntoView({block:"center",behavior:REDUCE.matches?"auto":"smooth"}); if(b) b.focus({preventScroll:true}); };
+  const tab=$('[data-pzg="now"]'); if(isPh()&&tab&&tab.getAttribute("aria-selected")!=="true"){ tab.click(); setTimeout(f,80); } else f(); }
 // 现在每月应该自动转多少：这个月分到的（没填收入就是每月要存的）
 const autoNow=g=>{ const s=stat(g); if(g.status!=="active"||g.saved>=g.target||isExp(g,s)) return 0; const mi=mInfo(g); return mi.hasI?mi.share:Math.round(planM(g,s)); };
 function bindTodo(g,s){
@@ -2011,6 +2066,37 @@ function logFHTML(g){ const n={in:0,out:0,set:0}; let ins=0, outs=0; g.log.forEa
   const T={all:"全部",in:"存钱",out:"取出",set:"改总额"};
   return sum+`<div class="logf" role="group" aria-label="只看哪一种记录">${["all",...kinds].map(k=>`<button type="button" data-lf="${k}" aria-pressed="${LOGF.k===k}">${T[k]} ${k==="all"?g.log.length:n[k]}</button>`).join("")}</div>`; }
 document.addEventListener("click",e=>{ const b=e.target.closest&&e.target.closest("[data-lf]"); if(!b) return; LOGF.k=b.dataset.lf; const u=$("#logUl"); if(u) u.dataset.f=LOGF.k; document.querySelectorAll("[data-lf]").forEach(x=>x.setAttribute("aria-pressed",String(x.dataset.lf===LOGF.k))); });
+// 第 25 轮：钱放哪里。跟下面「Brader 方案」同一个答案（optOf：自己选的，没选就照离期限几个月推荐），
+// 说法照 OPTS、问 Brader 的 ef / fear / fdsafe：一年内保本（MMF、FD）；一到三年债券；三到五年一半一半；五年以上 ETF；救命的钱一个月放储蓄户口、其余 MMF
+// g.acct = 用户自己写的「我放在哪里」（可有可无，最多 30 字）；首页转账清单写「→ g.acct」，没写就写建议的种类（k）
+const WHERE={
+  ef:{k:"MMF",h:"一个月的开销放储蓄户口，其余放 MMF",y:"车坏了、生病了要马上拿得到，不能有波动。千万不要放 EPF、储蓄保险或股票。"},
+  mmf:{k:"MMF",h:"放 MMF 或 FD，保本",y:"一年内要用的钱，保本最要紧。MMF 一两天就拿得到，不会绑你几个月；放股票的话，跌了没时间等它回来。"},
+  fd:{k:"FD",h:"放 FD，保本",y:"FD 不会亏，大约 3%，但要等到期才拿得到。只适合一年内要用的钱。"},
+  cons:{k:"债券",h:"放政府债券或大企业债券，最后 6 个月转去 MMF",y:"一到三年内要用，不能放股票：跌了又没时间等反弹，被逼在亏损的时候卖掉。债券是用来守钱的。"},
+  bal:{k:"ETF + 债券",h:"一半股票 ETF、一半债券，最后一年慢慢转去 MMF",y:"三到五年才用，有一点时间等市场回来，可以承受一点波动。回报会上下，不是保证。"},
+  grow:{k:"ETF",h:"股票 ETF 大盘为主，离期限两三年开始慢慢转去债券、MMF",y:"五年以上才用，风险可以被时间冲淡；放 FD 跑不赢 4% 通胀。回报会上下，不是保证。"},
+  retire:{k:"ETF",h:"EPF 照常供，另外存的放股票 ETF 大盘",y:"EPF 是退休的基础，但光靠 EPF 不够。离退休还远，风险可以被时间冲淡。回报会上下，不是保证。"},
+  exp:{k:"MMF",h:"钱要随时拿得到：放 MMF 或储蓄户口",y:"期限已经过了，随时可能要用，不要放会上下的投资。设了新日期，这里会照新的期限再建议。"}};
+const acctOf=g=>typeof g.acct==="string"?g.acct.replace(/\s+/g," ").trim().slice(0,30):"";
+const bandOf=k=>({mmf:"一年内要用",cons:"一到三年要用",bal:"三到五年要用",grow:"五年以上才用"})[k]||""; // 跟 recommend() 同一个分法
+function whereOf(g){ const s=stat(g), term=termOf(g), rec=recommend(term,g.type), key=s.key, exp=isExp(g,s), su=suit(key,term,g.type), acct=acctOf(g);
+  const wk=k=>g.type==="emergency"&&k==="mmf"?"ef":g.type==="retire"&&k==="grow"?"retire":k, w=exp?WHERE.exp:WHERE[wk(key)];
+  return {key,rec,term,exp,su,w,alt:!exp&&key!==rec?WHERE[wk(rec)]:null,band:exp?"期限已经过了":g.type==="emergency"?"随时要用":bandOf(rec),acct,to:acct||w.k}; }
+function whereHTML(g){ if(g.status==="done") return ""; const W=whereOf(g);
+  return `<section class="card mt gwhere" id="gWhere" aria-labelledby="gwH"><div class="chead"><div><h2 id="gwH">钱放哪里</h2><p class="sub">${W.band}${W.exp||g.type==="emergency"?"":` · 离期限还有 ${durTxt(W.term)}`}</p></div><button class="btn ghost sm" type="button" id="gwEdit">${W.acct?"改":"写下来"}</button></div>
+    <p class="gw-h"><b>${esc(W.w.h)}</b></p><p class="gw-y">${esc(W.w.y)}</p>
+    ${W.alt?`<p class="gw-alt${W.su==="no"?" wn":""}">你在「Brader 方案」选了${esc(OPTS[W.key].name)}。照期限，Brader 建议：${esc(W.alt.h)}。</p>`:""}
+    <p class="gw-me" id="gwMe">${W.acct?`我放在：<b>${esc(W.acct)}</b>`:"还没写你放在哪里。写下来，首页的转账清单会提醒你转去哪里。"}</p></section>`; }
+function openAcct(g){ const old=acctOf(g);
+  modal({title:"这笔钱放在哪里？",sub:esc(g.name),form:"acForm",
+    body:`<div class="field" id="fAc"><label for="acIn">户口或地方的名字</label><div class="inp"><input id="acIn" type="text" maxlength="30" enterkeyhint="done" autocomplete="off" placeholder="例如：另一个储蓄户口、MMF" value="${esc(old)}"></div><div class="ferr"></div></div>
+      <p class="sub" style="margin:0">只是帮你记住，不会连去银行。首页的转账清单会写「→ 这个名字」。${old?` <button class="linkbtn" type="button" id="acClr">清掉</button>`:""}</p>`,
+    foot:`<button class="btn ghost" type="button" id="acNo">取消</button><button class="btn pri" type="submit" id="acOk">保存</button>`,focus:"#acIn",
+    onMount:()=>{ $("#acNo").onclick=closeSheet;
+      const put=v=>{ const snap=undoSnap(), view={page:VIEW.page,id:VIEW.id}; if(v) g.acct=v; else delete g.acct; save(); closeSheet(); render(); offerUndo(v?`记下了：「${g.name}」放在 ${v}`:`清掉了「${g.name}」放在哪里`,snap,view); };
+      const c=$("#acClr"); if(c) c.onclick=()=>put("");
+      $("#acForm").onsubmit=e=>{ e.preventDefault(); const v=$("#acIn").value.replace(/\s+/g," ").trim().slice(0,30); if(v===old){ closeSheet(); return; } put(v); }; }}); }
 function renderGoal(){
   const g=GOALS.find(x=>x.id===VIEW.id), s=stat(g), total=s.total;
   const V=stv(g,s), FH=flowNow().hasI, MI=g.status==="active"&&g.saved<g.target&&!isExp(g,s)?mInfo(g):null, MU=!!MI&&MI.hasI&&(MI.under||MI.park>0); // MU：这个月分到的跟「要准时」不一样
@@ -2115,7 +2201,7 @@ function renderGoal(){
     else if(reached){ L="这个目标"; N=tx("金额够了","gd"); SB="按「标记完成」，收进成就墙。"; BTN=`<button class="btn pri lg gh-btn" type="button" id="ghDone">标记完成</button>`; F=PH?"":fact("一共存了",rm(g.saved),null)+dlF; }
     else if(s.left<=0){ L="这个目标"; N=tx("期限到了","wn"); SB="设一个新日期，每月要存的钱会重新算。"; BTN=`<button class="btn pri lg gh-btn" type="button" id="ghEdit">设新日期</button>`; F=PH?"":leftF+fact("截止",ymLabel(g.deadline),"已经过了"); }
     else { // 进行中：主角是这个月
-      if(HQ){ const none=mAlloc().sur<1; L="这个月"; N=tx(none?"没有钱可以存":"轮不到它","wn");
+      if(HQ){ const none=mAlloc().sur<1; L="这个月"; N=tx(none?"没有钱可以存":"轮不到它",none||isLateV(V)?"wn":"");
         SB=none?"每月的开销比收入多（或刚好花完），没有剩钱分给目标。":`${rk>1?`排在第 ${rk}，`:""}${isLateV(V)?"前面的存完才分到钱。":"前面的存完，钱就会转过来。"}`; // 会晚多久：状态牌
         BTN=dep("还是存一点"); }
       else if(MI.share<1){ L="这个月要存"; N=num(0); SB="这个月不用再存，照计划会准时。"; BTN=dep("再存一笔"); }
@@ -2155,7 +2241,7 @@ function renderGoal(){
     </section>
 
     ${isPh()?(nearFull(g,s)&&s3HTML(g,s,true)?`<section class="card mt s3plan">${s3HTML(g,s,true)}</section>`:""):(nearFull(g,s)?af3HTML(g,false):"")+s3HTML(g,s,false)}
-    ${isDone?"":`<details class="sec" data-sec="plan"${SEC.plan?" open":""}><summary>Brader 方案：这笔钱放哪里<span class="hint">${s.O.name} · ${s.O.range}</span></summary><div class="body">
+    ${whereHTML(g)}${isDone?"":`<details class="sec" data-sec="plan"${SEC.plan?" open":""}><summary>Brader 方案：放法和每月金额<span class="hint">${s.O.name} · ${s.O.range}</span></summary><div class="body">
       ${flowTipHTML(g,s)}
       <p class="sub" style="margin:0 0 14px">离期限还有 ${durTxt(term)}，照这个推荐。选一个，上面的每月金额、里程碑和下面的步骤会跟着变。</p>
       <div class="budget"><label for="budget">我每个月可以放</label><div class="inp" style="width:170px"><span>RM</span><input id="budget" type="number" inputmode="decimal" min="0" step="any" placeholder="${HIDE?"****":isExp(g,s)?"":Math.round(pv0)}" value="${g.budget||""}"></div><span class="dim" style="font-size:var(--fs-sm)">不填就照本月计划算</span></div>
@@ -2192,12 +2278,12 @@ function renderGoal(){
       <div>${FH?"":`<div class="vs">
           <div class="vsr"><span>时间已过</span><span class="bar time"><i data-bar="tv-${esc(g.id)}" data-to="${(timePct*100).toFixed(1)}" style="width:${(timePct*100).toFixed(1)}%"></i></span><b>${Math.round(timePct*100)}%</b></div>
           <div class="vsr"><span>存款完成</span><span class="bar${isLateV(V)?" late":""}"><i data-bar="pv-${esc(g.id)}" data-to="${p100}" style="width:${p100}%"></i></span><b>${pctS(s)}%</b></div></div>`}
-        ${!isDone&&!isPaused?`<p class="verdict">${isExp(g,s)?`<span class="wn">期限已经过了</span>，设新日期后会重新算每月金额。`:FH?(V.c==="good"?`<span class="gd">✓ 会准时完成</span>，照你排的先后顺序算。${V.rem?' <span class="dim">该记一笔了：存了钱就记一笔，数字才准。</span>':""}`:V.c==="queue"?`<span class="gd">✓ 会准时完成</span>。这个月轮不到它：排前面的先存，存完钱会转过来。`:`<span class="wn">${esc(V.t)}</span>，照你排的先后顺序算。往上看「方案」，可以改期限或排先后。`):isExp(g,s)?`<span class="wn">期限已经过了</span>，设新日期后会重新算每月金额。`:s.pct>=timePct+.005?`<span class="gd">✓ 存款跑在时间前面</span>，继续保持。`:s.st.c==="good"||s.pct>=timePct-.005?`<span class="gd">✓ 存款跟上了时间</span>，后段复利会帮你加速。`:`<span class="wn">时间跑快了一点</span>，照上面的每月金额存，就能追上。`}</p>`:""}
+        ${!isDone&&!isPaused?`<p class="verdict">${isExp(g,s)?`<span class="wn">期限已经过了</span>，设新日期后会重新算每月金额。`:FH?(V.c==="good"?`<span class="gd">✓ 会准时完成</span>，照你排的先后顺序算。${V.rem?' <span class="dim">该记一笔了：存了钱就记一笔，数字才准。</span>':""}`:V.c==="queue"?`<span class="gd">✓ 会准时完成</span>。这个月轮不到它：排前面的先存，存完钱会转过来。`:`<span class="wn">${esc(V.t)}</span>，照你排的先后顺序算。${LFX?"上面「这个月要做的事」可以改期限或排前面。":"往上看「方案」，可以改期限或排先后。"}`):isExp(g,s)?`<span class="wn">期限已经过了</span>，设新日期后会重新算每月金额。`:s.pct>=timePct+.005?`<span class="gd">✓ 存款跑在时间前面</span>，继续保持。`:s.st.c==="good"||s.pct>=timePct-.005?`<span class="gd">✓ 存款跟上了时间</span>，后段复利会帮你加速。`:`<span class="wn">时间跑快了一点</span>，照上面的每月金额存，就能追上。`}</p>`:""}
         <div class="flist"><div>开始：<b>${dLabel(g.start)}</b></div><div>期限：<b>${durTxt(total)}</b></div><div>已过：<b>${durTxt(s.elapsed)}</b>（${Math.round(s.elapsed/Math.max(1,total)*100)}%）</div>${FH?"":`<div>照计划现在应该有：<b>${rm(s.expected)}</b></div>`}</div></div>
     </div>
       ${(()=>{ const n=g.log.filter(l=>l.e).length, e=earned(g); return isDone||!(inAcct(g)>0)&&!n?"":`<div class="balbar" id="balBar"><span>${n?`${e>=0?`你的钱帮你赚了 <b class="gd">${rm(e)}</b> ${icon("🌱","good")}`:`户口比存进去的少 <b>${rm(-e)}</b>`} <span class="dim">（对过 ${n} 次余额）</span>`:"对一下余额（看看银行里的钱跟记录一样不一样），就知道你的钱帮你赚了多少。"}</span><button class="btn ghost sm" type="button" id="balGo">对余额</button></div>`; })()}
       <h2 class="h3 logh">存款记录与备注</h2>
-      <div class="field"><label for="notes">备注 <span class="opt-t">（例如放在哪个户口、哪个基金、要注意什么）</span></label><textarea id="notes" placeholder="写点什么…">${esc(g.notes)}</textarea></div>
+      <div class="field"><label for="notes">备注 <span class="opt-t">（例如要注意什么、跟谁说好了）</span></label><textarea id="notes" placeholder="写点什么…">${esc(g.notes)}</textarea></div>
       ${g.log.length?`${logFHTML(g)}<ul class="log" id="logUl" data-f="${LOGF.k}">${g.log.slice().sort((a,b)=>b.d.localeCompare(a.d)).map(l=>`<li data-lk="${l.k==="set"?"set":l.a>=0?"in":"out"}"${l.base?' style="opacity:.55" title="改目标之前的记录，已经算进起点"':""}><button class="lrow" type="button" data-ledit="${esc(l.id)}" title="改这笔"><span class="d">${dLabel(l.d)}</span><span class="n">${esc(noteW(l.n))||(l.k==="set"?"改总额":l.a>=0?"存钱":"取出")}${l.e>=.5?` <span class="gd">赚了 ${rm(l.e)}</span>`:""}</span><b class="${l.k==="set"?"":l.a>=0?"in":"out"}">${l.k==="set"?"= "+rm(l.a):(l.a>=0?"+":"")+rm(l.a)}</b></button><button class="del" type="button" data-log="${esc(l.id)}" aria-label="删除这笔记录" title="删除这笔">×</button></li>`).join("")}</ul>`:`<p class="sub" style="margin:0">还没有记录。按「存钱」记第一笔。</p>`}
     </div></details>
     <p class="note">回报率是假设情景，不是保证，实际会上下波动。这是根据你填的数字算出来的规划工具，不构成个人投资建议。</p>`;
@@ -2215,6 +2301,7 @@ function renderGoal(){
     openMenu($("#aMore"),[...items,"-",{label:"删除目标",danger:true,act:()=>confirmDelete(g)}]); });
   $("#main").querySelectorAll("details.sec").forEach(d=>d.addEventListener("toggle",()=>{ SEC[d.dataset.sec]=d.open; }));
   const showAll=(list,btn,key)=>{ SEC[key]=true; $("#main").querySelectorAll(list+">[hidden]").forEach(el=>el.hidden=false); const b=$(btn); if(b) b.closest("p").remove(); };
+  on("#gwEdit",()=>openAcct(g));
   on("#optMore",()=>showAll("#optList","#optMore","allOpts")); on("#wiTm",()=>openOvPanel("tm",ovData()));
   $("#main").querySelectorAll("[data-opt]").forEach(b=>b.onclick=()=>{ g.option=b.dataset.opt; save(); toast("已换成 "+OPTS[g.option].name); render(); });
   if($("#budget")) $("#budget").addEventListener("change",e=>{ const v=parseFloat(e.target.value);
@@ -2225,7 +2312,7 @@ function renderGoal(){
   $("#main").querySelectorAll("[data-ledit]").forEach(b=>b.onclick=()=>{ const l=g.log.find(x=>x.id===b.dataset.ledit); if(l) openLog(g,l); });
   on("#balGo",()=>openBal(g)); on("#ptGo",()=>openParts(g)); on("#ptMove",()=>openMove(g)); on("#ptDone",()=>completeGoal(g));
   $("#main").querySelectorAll("[data-ptb]").forEach(b=>b.onclick=()=>{ const p=(g.parts||[]).find(x=>x.id===b.dataset.ptb); if(p) openBuy(g,p); });
-  on("#ftOrd",()=>go("goals")); on("#ftSet",openProfile); on("#ftTune",openTune);
+  on("#ftOrd",()=>go("goals")); on("#ftSet",openProfile); on("#ftTune",openTune); on("#ftFix",gotoFix); // 第 25 轮 S：方案框的「怎么修」连到「这个月要做的事」
   on("#ftDue",()=>{ const ym=$("#ftDue").dataset.ym, snap=undoSnap(), view={page:VIEW.page,id:VIEW.id}; g.deadline=ym; if(behindS(stat(g))) restartG(g); save(); render(); offerUndo(`期限改到 ${ymLabel(ym)}`,snap,view); });
   on("#ftEdit",()=>openEdit(g));
   bindChart(g,s); on("#chDep",()=>openQuick(g));
@@ -2440,12 +2527,12 @@ function openBuy(g,p){ const was=p.paid!=null, ph=isPh()&&!was, A=r2(inAcct(g)+(
 // 目标页「方案」最上面：照先后顺序分到多少，会晚的话给一个按了才改的按钮
 function flowTipHTML(g,s){ if(g.status!=="active"||g.saved>=g.target||isExp(g,s)) return "";
   const F=flowView(), x=F.items.find(y=>y.id===g.id), vis=visOrder(), rank=vis.indexOf(g.id)+1, many=vis.length>1; if(!x) return "";
-  const where=many?`排第 ${rank}（共 ${vis.length} 个）`:"", low=ownLow(x), fixB=()=>{ const fix=lateOf(x)===Infinity?null:fixDueC(g,flowWhen(x)); return fix?`<button class="btn pri sm" type="button" id="ftDue" data-ym="${fix}">把期限改到 ${ymLabel(fix)}</button>`:""; };
-  if(low) return `<div class="flowtip warn" id="flowTip"><b>照你自己定的每月 ${rm(s.budget)}</b>，${lateOf(x)===Infinity?"存不够。":`会晚 ${durTxt(lateOf(x))}：预计 ${ymLabel(flowWhen(x))} 才存够。`}每月 ${rm(Math.ceil(s.monthly))} 才赶得上 ${ymLabel(g.deadline)}。<div class="fbtns">${fixB()}<button class="btn ghost sm" type="button" id="ftEdit">改每月金额</button></div></div>`;
+  const where=many?`排第 ${rank} 个（共 ${vis.length} 个）`:"", LF=!!lateFixOf(g,s), fixL=()=>`<p class="fbtns ftfix"><button class="linkbtn" type="button" id="ftFix">${isPh()?"怎么修：看「这个月」那一页 ›":"怎么修：看上面「这个月要做的事」 ↑"}</button></p>`, low=ownLow(x), fixB=()=>{ const fix=lateOf(x)===Infinity?null:fixDueC(g,flowWhen(x)); return fix?`<button class="btn pri sm" type="button" id="ftDue" data-ym="${fix}">改期限到 ${ymLabel(fix)}</button>`:""; };
+  if(low) return `<div class="flowtip warn" id="flowTip"><b>照你自己定的每月 ${rm(s.budget)}</b>，${lateOf(x)===Infinity?"存不够。":`会晚 ${durTxt(lateOf(x))}：预计 ${ymLabel(flowWhen(x))} 才存够。`}每月 ${rm(Math.ceil(s.monthly))} 才赶得上 ${ymLabel(g.deadline)}。${LF?fixL():`<div class="fbtns">${fixB()}<button class="btn ghost sm" type="button" id="ftEdit">改每月金额</button></div>`}</div>`;
   if(!F.hasI) return many?`<div class="flowtip" id="flowTip">${where}。填了收入和开销，就能看到照先后顺序会不会变晚。 <button class="linkbtn" type="button" id="ftSet">填收入和开销</button></div>`:"";
   const d=lateOf(x), w=flowWhen(x), short=x.want0-x.a0>=.5, gift=x.p0-x.a0>=.5;
   if(d>=1){ const btn=fixB();
-    return `<div class="flowtip warn" id="flowTip"><b>照先后顺序（${where||"排第 1"}），${short?`现在每月只分到 ${rm(x.a0)}，要 ${rm(x.want0)}`:"后面几个月会分不够钱"}</b>，${d===Infinity?"照现在存不够。":`会晚 ${durTxt(d)}：预计 ${ymLabel(w)} 才存够。`}<div class="fbtns">${btn}<button class="btn ghost sm" type="button" id="ftTune">一次调到全部准时</button><button class="btn ghost sm" type="button" id="ftOrd">去排先后</button></div></div>`; }
+    return `<div class="flowtip warn" id="flowTip"><b>照先后顺序${many?`，它${where}`:""}，${short?`现在每月只分到 ${rm(x.a0)}，要 ${rm(x.want0)}`:"后面几个月会分不够钱"}</b>，${d===Infinity?"照现在存不够。":`会晚 ${durTxt(d)}：预计 ${ymLabel(w)} 才存够。`}${LF?fixL():`<div class="fbtns">${btn}<button class="btn ghost sm" type="button" id="ftTune">一次调到全部准时</button><button class="btn ghost sm" type="button" id="ftOrd">去排先后</button></div>`}</div>`; }
   if(d<=-1){ const e=F.ev.find(v=>v.to===g.id||v.fill.some(f=>f.id===g.id)), why=gift?`多还高利息债的 ${rm(x.p0-x.a0)} 每月先放进这里（先存满救命的钱），`:e?`${e.id===DROW?"高利息债还清":itemName(e.id)+"存完"}后，它每月的钱会转过来，`:"";
     return where||why?`<div class="flowtip good" id="flowTip">${where?where+"。":""}${why}<b class="gd">会准时</b>。</div>`:""; }
   return many?`<div class="flowtip" id="flowTip">${where}，${short?"这个月先少分一点，后面会补上":`每月 ${rm(x.want0)} 分得到`}，照计划准时。 <button class="linkbtn" type="button" id="ftOrd">去排先后</button></div>`:"";
@@ -3183,7 +3270,7 @@ const ASK_PLUS={
  "100k":{ask:["第一桶金要多久","怎样存到第一个十万","多久可以存到 10 万"],kw:"第一桶金 十万块 100k 存到",cue:{pv:"已经 现在有 存了 有了",m:"每个月 每月 存 可以存"}},
  flexi:{ask:["多余的钱拿去还房贷还是投资","要不要提早还清房贷","flexi loan 多放钱进去好吗","房贷要不要早点还完"],kw:"提早还 还清房贷 flexi loan 多放 debt free",cue:{m:"每个月 多出来 每月",r:"利率 利息 房贷"}},
  card:{cx:"IE",ask:["有卡债要先还还是先存紧急基金","先还信用卡还是先存钱","欠信用卡要不要先投资","先还债还是先存钱"],kw:"先还债 先存钱 先投资",cue:{b:"卡债 欠 信用卡",r:"利息 利率"},main:"b"},
- dsr:{cx:"ID",ask:["我的贷款会不会太多","每个月供多少才安全","dsr 多少才健康","负债比率多少才对"],kw:"负债比率 debt service ratio 供太多 太多贷款 车贷 房贷 供车 供屋 收入 占收入"},
+ dsr:{cx:"ID",ask:["我的贷款会不会太多","每个月供多少才安全","dsr 多少才健康","负债比率多少才对"],kw:"负债比率 debt service ratio debt 负债 供太多 太多贷款 车贷 房贷 供车 供屋 收入 占收入"},
  car:{cx:"ID",ask:["我月薪 3k 可以买车吗","我能买多少钱的车","买得起什么车","月入 5000 买什么车","买车首期要放多少"],kw:"买得起 车价 多少钱的车 新车 首期 downpayment 刚出来工作"},
  house:{cx:"ID",ask:["我可以买多少钱的房子","月入 8k 买得起房子吗","银行会批我多少房贷","买房首期要准备多少"],kw:"买得起房 房价 首期 downpayment 银行批多少 第一间房 预算 first house 太早"},
  rent:{ask:["租房还是买房好","租屋会不会浪费钱","租房是不是帮别人供房子","租好还是买好"],kw:"租屋 浪费 帮人供",cue:{p:"房价 房子",rent:"租金 月租 租"},main:"p"},
@@ -3209,7 +3296,7 @@ const ASK_PLUS={
  refi:{ask:["要不要 refinance","房贷转银行划算吗","refinance 可以省多少"]},
  carkeep:{ask:["车驾几年换比较好","要不要换新车","车子几年换一次"]},
  savins:{ask:["储蓄保险值得买吗","投资型保险好吗","agent 推荐的储蓄计划要买吗","保险加投资的配套好吗"]},
- medcard:{ask:["医药卡怎么选","medical card 要买多少","医药卡要看什么"]},
+ medcard:{kw:"保费起 repricing",ask:["医药卡怎么选","medical card 要买多少","医药卡要看什么"]},
  will:{ask:["要不要写遗嘱","需要做信托吗","我死后钱怎么给家人"]},
  fdsafe:{ask:["钱放 fd 安全吗","放银行就好了吧","存银行有什么不好","为什么不能只放定存"]},
  utfee:{ask:["unit trust 值得买吗","基金手续费贵吗","agent 卖的基金好吗","新手应该买什么投资","买 etf 还是基金"]},
@@ -3257,14 +3344,14 @@ const T2S=(()=>{ const m=new Map(), a=Array.from(ASK_T2S); for(let i=0;i+1<a.len
 const ASK_SYN=[
  "卡债|信用卡债|信用卡欠钱|信用卡欠款|信用卡的债|欠信用卡|欠卡债|卡欠|卡数|刷爆|爆卡|cc debt|credit card debt|hutang kad kredit|kad kredit hutang",
  "信用卡|credit card|creditcard|cc|kad kredit|信用咭|信用卡片",
- "最低还款|minimum payment|min payment|minimum|最低还|最少还|还最低|只还一点",
- "救命的钱|救命钱|备用金|紧急基金|紧急存款|紧急备用金|紧急储备|应急钱|应急金|急用钱|预备金|emergency fund|emergency|ef|duit kecemasan|急用|紧急用|紧急的时候|应急|紧急状况|紧急金|急用金",
+ "最低还款|minimum payment|还最少|付最少|最低额|min payment|minimum|最低还|最少还|还最低|只还一点",
+ "救命的钱|救命钱|备着|以备不时之需|不时之需|万一出事|万一有事|突然要用钱|临时要用钱|突发状况|备用金|紧急基金|紧急存款|紧急备用金|紧急储备|应急钱|应急金|急用钱|预备金|emergency fund|emergency|ef|duit kecemasan|急用|紧急用|紧急的时候|应急|紧急状况|紧急金|急用金",
  "公积金|epf|kwsp|i-akaun|iakaun|公积金局",
- "第三户口|account 3|akaun 3|akaun fleksibel|fleksibel|第三户头|户口3|户口三|第三个户口|acc 3|灵活户口",
+ "第三户口|account 3|第3户口|第3个户口|akaun 3|akaun fleksibel|fleksibel|第三户头|户口3|户口三|第三个户口|acc 3|灵活户口",
  "首期|downpayment|down payment|头期|首付|dp|deposit 房子",
  "月薪|薪水|工资|人工|薪金|薪资|salary|gaji|月入|income|收入|净收入|一个月拿|进账|入账|出粮|领薪水|拿薪水|paycheck|payday|发薪",
  "开销|开支|支出|花费|花销|生活费|expenses|expense|belanja|每个月花|一个月花",
- "车|汽车|car|kereta|myvi|proton|perodua|honda|toyota|bezza|axia|saga|tesla|byd|bmw|mercedes|车子",
+ "车|汽车|car|kereta|city|civic|vios|yaris|camry|alza|aruz|ativa|persona|iriz|exora|x50|x70|hrv|hr-v|crv|cr-v|almera|mazda|nissan|kia|hyundai|vellfire|alphard|myvi|proton|perodua|honda|toyota|bezza|axia|saga|tesla|byd|bmw|mercedes|车子",
  "房子|房屋|屋子|house|rumah|condo|apartment|property|房产|产业|买屋|楼|公寓|排屋",
  "房贷|房屋贷款|housing loan|home loan|mortgage|屋贷|屋子贷款|房子贷款|供屋|供房",
  "车贷|汽车贷款|car loan|hire purchase|hp loan|供车",
@@ -3284,21 +3371,21 @@ const ASK_SYN=[
  "孩子|小孩|儿子|女儿|kids|kid|anak|children|child|宝宝|子女|儿女|baby",
  "夫妻|老婆|太太|老公|丈夫|wife|husband|另一半|配偶|spouse|伴侣|男朋友|女朋友|情侣|结婚|婚后|另外一半",
  "父母|爸妈|爸爸妈妈|parents|老爸老妈",
- "朋友|亲戚|friend|friends|kawan|同事|兄弟姐妹|表哥|表姐|堂哥",
- "借钱|借我钱|跟我借|向我借|找我借|借给|借他|借她|pinjam|borrow|lend|借一笔",
+ "朋友|亲戚|兄弟|姐妹|哥哥|弟弟|姐姐|妹妹|堂弟|表弟|表妹|cousin|friend|friends|kawan|同事|兄弟姐妹|表哥|表姐|堂哥",
+ "借钱|借我钱|开口借|开口跟我借|担保人|做担保|当担保|guarantor|penjamin|跟我借|向我借|找我借|借给|借他|借她|pinjam|borrow|lend|借一笔",
  "遗嘱|will|wasiat|遗书|写遗嘱",
- "遗产|传承|过世|死后|走了以后|离开以后|inheritance|harta pusaka",
+ "遗产|传承|我死了|死了以后|死了之后|死掉|去世|离世|身故|不在了|nominee|penama|受益人|beneficiary|过世|死后|走了以后|离开以后|inheritance|harta pusaka",
  "信托|trust|amanah|trust fund",
  "创业|辞职创业|开公司|开店|自己创业|start business|startup|start up|bisnes sendiri|自己开|开档|摆摊|开餐厅|做小生意|开kedai|出来自己做|自己出来做|出来做|自己做|辞工|辞职|resign|quit job|不做工|网店|online shop",
  "老板|自雇|self employed|self-employed|freelancer|freelance|自由职业|自由业|bos|boss|拿佣金|commission|grab driver|做 grab|个体户|做生意的人",
  "撑多久|撑几个月|撑得了多久|能撑多久|撑得了|撑多少个月|runway",
  "裁员|retrench|retrenchment|layoff|laid off|被炒|失业|没工作|丢工作|被裁|fired|丢了工作|没有工作|倒闭|公司倒|关门|没收入|收入没了|断粮",
- "加薪|raise|increment|涨薪|调薪|升职|加人工|bonus|花红|年终奖",
+ "加薪|raise|人工涨|薪水涨|工资涨|涨人工|涨工资|加了人工|加了薪|ot|overtime|加班费|ot钱|外快|额外收入|多赚的钱|extra income|side income|increment|涨薪|调薪|升职|加人工|bonus|花红|年终奖",
  "税|tax|income tax|cukai|lhdn|所得税|报税|扣税|税务|tax relief|退税",
  "百万|million|一百万|1 million|jutawan|百万富翁|millionaire|1m",
- "财务自由|financial freedom|fire|不用工作|提早退休|早退休|躺平",
+ "财务自由|financial freedom|不用做工|不必做工|不需要做工|不用上班|不需要工作|不必工作|fire|不用工作|提早退休|早退休|躺平",
  "被动收入|passive income|股息|dividend|收息|dividen|passive",
- "净资产|net worth|networth|身家|资产负债|总资产",
+ "净资产|net worth|资产和负债|资产跟负债|资产与负债|净值|资产净值|资产减负债|资产减去负债|资产扣负债|assets minus liabilities|自己有多少钱|总共有多少钱|一共有多少钱|networth|身家|资产负债|总资产",
  "财务健康|financial health|健康检查|财务状况|财务体检|财务健不健康",
  "refinance|再融资|refi|转贷|重新贷款|换银行贷款|refinancing|转银行|换银行|换到|换成",
  "ctos|ccris|信用评分|credit score|信用记录|信用报告|黑名单|blacklist|credit report|信用分数",
@@ -3308,57 +3395,66 @@ const ASK_SYN=[
  "预算|budget|分配|分钱",
  "分期|installment|instalment|ansuran|easy payment|bnpl|paylater|spaylater|atome|先买后付|0%分期|分24期|分期付款",
  "骗局|scam|骗子|money game|传销|ponzi|庞氏|诈骗|骗钱|penipuan|割韭菜|老鼠会|mlm|forex|外汇|炒外汇",
- "保证|guarantee|guaranteed|包赚|稳赚|保本|稳稳赚|一定赚",
+ "保证|guarantee|零风险|无风险|没有风险|guaranteed|包赚|稳赚|保本|稳稳赚|一定赚",
  "通胀|通货膨胀|inflation|通膨|inflasi|物价上涨|东西越来越贵|越来越少|越放越少|贬值|越来越穷|越放越穷|购买力",
  "租房|租屋|rent|sewa|租房子|租金|月租",
  "换车|换新车|换一辆|换掉车|upgrade 车|换车子|驾了|驾几年|开了几年|驾多久|几年换|换一次车|驾到|掉价|折旧|depreciation|不值钱|卖不值钱|车价掉",
  "教育金|教育基金|学费|大学|读书|留学|university|college|uni|sspn|读大学|念书",
- "冲动消费|乱花钱|乱买|冲动|剁手|忍不住买|好想买|很想买|该不该买|就想买|看到就买|一看到就买",
+ "冲动消费|乱花钱|购物欲|购物瘾|买买买|shopping addict|乱买|冲动|剁手|忍不住买|好想买|很想买|该不该买|就想买|看到就买|一看到就买",
  "被动|躺着赚",
  "利息|interest|利率|faedah",
  "手机|iphone|phone|handphone|电话|samsung",
  "名牌|名牌包|包包|handbag|lv|gucci|prada|奢侈品",
- "第二间房|第二间屋|second house|投资房|投资屋|投资产业|investment property|收租房|收租|出租|shoplot|shop lot|店屋|商业产业|factory|工厂|commercial property|产业投资|投资产业",
+ "第二间房|第二间屋|炒房|炒楼|炒屋|房地产投资|投资房地产|second house|投资房|投资屋|投资产业|investment property|收租房|收租|出租|shoplot|shop lot|店屋|商业产业|factory|工厂|commercial property|产业投资|投资产业",
  "首尔|旅行|旅游|travel|holiday|出国玩|去玩",
  "debit card|debit|扣账卡|提款卡|atm card",
  "保底|backup plan|后路|plan b",
  "月供|每个月供|每月供|一个月供",
- "买得起|负担得起|afford|买不买得起|供得起|买多少钱|买得了|买的起|负担的起|能负担|负担不负担得起",
- "先后|哪个先|先还是|顺序|哪一个先|排先后|先存哪个|先存哪一个|先存什么|先做哪个|还是先|先做哪一个|先哪个|priority|优先",
+ "买得起|负担得起|负担多少|可以负担|负担到多少|afford|买不买得起|供得起|买多少钱|买得了|买的起|负担的起|能负担|负担不负担得起",
+ "先后|哪个先|先做哪样|哪样先|哪一样先|先哪样|先还是|顺序|哪一个先|排先后|先存哪个|先存哪一个|先存什么|先做哪个|还是先|先做哪一个|先哪个|priority|优先",
  "亏钱|亏损|亏本|亏了|rugi|蚀本|赔钱|lose money|亏掉|会亏|血本无归|亏光|亏完",
  "开始投资|迟点投资|迟一点投资|start invest|start investing|几岁开始|早点投资|越早投资|开始理财|迟一点才投资",
  "额度|credit limit|信用额度|limit 多少",
  "迟还|late payment|拖欠|迟付|迟交|没有准时还",
  "被拒|rejected|reject|拒绝|批不到|不批|借不到|贷不到|loan 不过",
  "批贷|会批|批我|批多少|银行批|批准|approve|approved|批到|可以借多少",
- "多久|几年|how long|多长时间|几时可以|要多少年|多少年",
- "存不到|透支|overdraft|不够钱用|月光|月光族|花光|花完|没剩|钱不够|钱不够用|一直不够用|不够花|永远不够|存不了|储不到|剩不到钱|不知道去哪|不知道花去哪|钱去哪了|花去哪里|去哪了|到手就没|一到手就没|就没了|一下就花完|就花完了|全部花完|一发薪水就没",
+ "多久|几年|几时才|几时会|什么时候才|how long|多长时间|几时可以|要多少年|多少年",
+ "存不到|透支|一毛不剩|一分不剩|不剩|总是不够|老是不够|永远都不够|超支|入不敷出|overspend|花多过赚|不知道去了哪|钱去了哪|都去了哪|overdraft|不够钱用|月光|月光族|花光|花完|没剩|钱不够|钱不够用|一直不够用|不够花|永远不够|存不了|储不到|剩不到钱|不知道去哪|不知道花去哪|钱去哪了|花去哪里|去哪了|到手就没|一到手就没|就没了|一下就花完|就花完了|全部花完|一发薪水就没",
  "储蓄率|存多少巴仙|存几巴仙|存百分之|saving rate|savings rate|存几percent|存几成|比例|巴仙|百分比",
  "五二三|50/20/30|50 20 30|50-20-30|502030|532|622|4221",
  "十万|10万|100k|100,000|100000|一十万|十万块",
  "提早还|早还|early settle|early settlement|提前还|全部还完|还完房贷|还清房贷|早点还完|提早还清|多还|多还一点|多付一点|多供",
- "太多|会不会太多|太高|太重|too much|过多|太多了|供太多|很多|好多",
- "只还|还一部分|只付|只还一些|部分还|只还最低|还一点点",
+ "太多|会不会太多|一大堆|一堆|banyak|太高|太重|too much|过多|太多了|供太多|很多|好多",
+ "只还|还一部分|只够还|只能还|只够付|只能付|只付|只还一些|部分还|只还最低|还一点点",
  "应该有多少|应该有多少钱|应该存到多少|要有多少钱|该有多少|应该存多少钱才正常",
  "钱不多|钱很少|小钱|几百块|少少钱|小额|也要投资|没什么钱",
  "够不够|够吗|够用吗|够退休|够不够用|enough|足够吗|够养老",
  "害怕|好怕|很怕|会怕|担心|不敢|scared|afraid|worried|worry|怕怕|焦虑",
  "下跌|跌了|大跌|股灾|崩盘|crash|跌很多|跌下来|暴跌|market crash",
- "还不起|还不完|还不了|越滚越多|越欠越多|付不起|不够还|滚雪球|还不出",
+ "还不起|还不完|喘不过气|透不过气|压得我|不知道怎样还|不知道怎么还|不知道要怎么还|tak boleh bayar|tak mampu bayar|tak mampu|cannot pay|can't pay|cant pay|还不到|还不清|付不了|还不了|越滚越多|越欠越多|付不起|不够还|滚雪球|还不出",
  "降息|利息降了|利率降了|降利率|利息低了|利率低了|opr 降",
  "高点|最高点|新高|all time high|高位|最高的时候|很高|太高了",
  "回报|return|回酬|roi|收益|赚多少|利润|每个月赚|保证回报|每个月回报|一个月回报|月回报|monthly return|每月回报",
  "零用钱|零花钱|allowance|pocket money|自由花费|guilt free|guilt-free|娱乐开销|不固定开销|不固定的开销|给自己多少",
  "时事|财政预算|预算案|财政案|belanjawan|budget 2027|budget 2026|最新政策|新闻|现在的股息|今年的股息|最新股息|股息是多少|派多少|今年派",
  "太早|太迟|来得及|会不会太早|迟了吗|太晚|too early",
- "比一比|算多吗|算不算多|算多还是少|算少|多不多|算落后|及格|达标",
+ "比一比|算多吗|比别人|跟别人比|和别人比|比人家|存得少|存得比较少|同龄人|同龄|同年纪|同年龄的人|身边的人|别人都存|算不算多|算多还是少|算少|多不多|算落后|及格|达标",
  "零存款|没有存款|零储蓄|一点存款都没有|没有储蓄|从零开始|没有任何存款|什么都没有",
  "多目标|好多东西|好几个|很多目标|几样东西|太多目标|很多东西想|好几样",
  "新鲜人|刚出来工作|刚毕业|fresh grad|fresh graduate|第一份工|刚出社会|刚出来做工|新毕业生|毕业生",
  "年轻|学生|大学生|年轻人|young|二十几岁|还年轻",
  "风险|risk|risiko|安全吗|危险|风险高|有风险",
  "住院|hospital|入院|开刀|手术|看医生|医药费|医院",
- "打折|promotion|promo|折扣|大减价|11.11|双十一|特价|优惠|flash sale"
+ "打折|promotion|promo|折扣|大减价|11.11|双十一|特价|优惠|flash sale",
+ "家人|家里人|家属|老婆孩子|老婆和孩子|妻儿|老婆小孩|family|keluarga",
+ "进场|入场|进市场|入市|买进去|masuk market",
+ "闲钱|多余的钱|余钱|spare cash|extra cash|spare money|余下的钱",
+ "第一间房|第一间屋|第一间房子|第一间屋子|first house|first home|首购族|首次购屋",
+ "定期定额|定投|dca|dollar cost averaging|固定投资|分批买|分批投资|一次过投资|一次过买|一次过放|lump sum|等便宜",
+ "dsr|debt service ratio|负债比率|债务比率|debt ratio|供款比率",
+ "管钱|理钱|管理钱|管理金钱|manage money|money management|管好钱|管理财务",
+ "保费起|保费涨|起保费|涨保费|保费越来越贵|保费每年起|保费一直起|repricing|保费调高",
+ "一分钱|一毛钱|一分一毫|车牌|停车|泊车|洗车|车祸|撞车|车位|塞车|堵车|火车|车站|搭车|坐车|地铁|电车|晕车"   // 只是拿掉：「一分钱」不是分钱（分配）；「塞车」不是买车
 ];
 const ASK_STOP2=["请问","想问","问一下","问下","布拉德","老师","你好","哈喽","请教","帮我看","帮我","一下","这个","那个","哪一个","哪个","如何","为什么","是不是","有没有","能不能","可不可以","可以","好不好","比较","到底","真的","一个","一直","应该","我的","我们","我","你","他","她","吗","呢","吧","啊","呀","啦","咯","了","的","要","会","是","还是","什么","怎么办","怎么","怎样","如果","现在","多少","就","都","也","很","太"];
 const ASK_LSTOP=new Set(["i","a","an","the","my","me","is","are","am","to","can","could","should","how","what","much","many","do","does","did","for","of","in","on","it","and","or","if","so","be","need","want","with","have","has","get","go","la","lah","leh","meh","ah","ka","ke","ya","yg","nak","ada","boleh","tak","saya","ni","tu","brader","hi","hello","please","pls","tq"]);
@@ -3377,6 +3473,7 @@ const CJK=/[㐀-鿿]/;
 // 一段文字 → 特征：c = 同义词记号，g = 两个字一组，w = 英文字
 function askFeat(text,loose){
   let s=" "+askBase(text)+" "; const c=new Set();
+  s=s.replace(/(\d)\s+(?=[万千])/g,"$1").replace(/(^|[^a-z])rm\s*(?=\d)/g,"$1 ").replace(/第\s+(?=\d)/g,"第").replace(/(\d)\s+(?=[个户])/g,"$1");   // 「10 万」→ 10万；「rm100k」→ 100k
   // 长的说法先换；同样长度的中文说法换完，打错一个字的也一起认（「公基金」要先认成公积金，不要先被「基金」拿走）
   let i=0;
   while(i<SYNV.length){ const L=SYNV[i].n; let j=i;
@@ -3390,7 +3487,16 @@ function askFeat(text,loose){
       s=ch.join(""); }
     i=j; }
   ASK_SYN1.forEach(([ch,gi])=>{ if(s.includes(ch)) c.add(gi); });
-  if(/开[\u3400-\u9fff]{1,4}(店|档|餐厅|公司|cafe)/.test(s)) c.add(ASK_SYNI("创业"));
+  if(/开\s*[\u3400-\u9fff]{0,4}\s*(店|档|餐厅|公司|cafe|kedai|诊所|工作室|补习)/.test(s)) c.add(ASK_SYNI("创业"));
+  if(loose&&/\d\s*岁|[十二三四五六七八九]十[一二三四五六七八九]?岁/.test(s)&&c.has(ASK_SYNI("十万"))&&!c.has(ASK_SYNI("多久"))&&(c.has(ASK_SYNI("比一比"))||/正常|normal|别人|人家|一般|平均|算可以|算好|算不错|ok吗|ok 吗/.test(s))) c.delete(ASK_SYNI("十万"));   // 「我 40 岁存款 10 万 正常吗」：十万是现在有的钱，不是目标
+  if(loose&&(c.has(ASK_SYNI("车贷"))||c.has(ASK_SYNI("私人贷款")))&&/\d\s*%|巴仙/.test(s)&&/低|便宜|cheap|划算|高吗|贵吗|真的吗/.test(s)) c.add(ASK_SYNI("平息"));   // 「车贷 2.5% 算低吗」
+  if(/(^|[^会])不会亏/.test(askBase(text))) c.add(ASK_SYNI("保证"));   // 「存银行不会亏」= 保本（「会不会亏」是问会不会亏，不算）
+  if(loose&&(c.has(ASK_SYNI("信用卡"))||/卡/.test(s))&&(/欠|还没还|没还|未还|hutang|debt|owe|outstanding|爆了/.test(s.replace(/(不会|不要|不想|避免|别|不)欠/g,""))||!c.has(ASK_SYNI("月薪"))&&!c.has(ASK_SYNI("额度"))&&!/cashback|回扣|积分|point|limit|年费|annual fee/.test(s)&&/\d\s*(k(?![a-z])|千|万)|[一二两三四五六七八九十]\s*[千万]/.test(s))) c.add(ASK_SYNI("卡债"));   // 信用卡 + 欠 / 一个金额 = 卡债
+  if(loose&&(c.has(ASK_SYNI("车"))||c.has(ASK_SYNI("房子")))&&c.has(ASK_SYNI("预算"))&&!c.has(ASK_SYNI("记账"))){ c.add(ASK_SYNI("买得起")); c.delete(ASK_SYNI("预算")); }   // 「第一辆车预算多少」= 买得起多少
+  if(loose&&/开始|start/.test(s)&&["股票","etf","基金"].some(g=>c.has(ASK_SYNI(g)))) c.add(ASK_SYNI("开始投资"));   // 「22 岁要不要开始买股票」
+  if(loose&&c.has(ASK_SYNI("保险"))&&!c.has(ASK_SYNI("医药卡"))&&/(保险|保单|insurance).{0,4}(储蓄|存钱|投资|回酬|回报|saving)|(储蓄|存钱|投资|回报|saving).{0,3}的?(保险|保单)/.test(askBase(text))) c.add(ASK_SYNI("储蓄保险"));   // 「买保险顺便储蓄」   // 「信用卡欠了一万五」= 卡债
+  if(loose&&c.has(ASK_SYNI("手机"))&&!/买|换|要不要|值得|分期|贵|新款|最新|升级|upgrade|buy|该不该|想要/.test(s)) c.delete(ASK_SYNI("手机"));   // 「手机没电了」不是想买手机
+  if(loose&&c.has(ASK_SYNI("投资"))&&![["百万"],["被动收入"],["退休"]].some(([g])=>c.has(ASK_SYNI(g)))&&/(^|[^\d.,])[1-9]\d{0,2}\s*(块|令吉|ringgit|元)|(^|[^a-z])rm\s*[1-9]\d{0,2}(?![\d,.]|\s*[k万千])/.test(askBase(text))) c.add(ASK_SYNI("钱不多"));   // 「每个月只有 200 块可以投资吗」
   if(c.has(ASK_SYNI("车"))&&!c.has(ASK_SYNI("车贷"))&&/换/.test(s)) c.add(ASK_SYNI("换车"));
   if(c.has(ASK_SYNI("投资"))&&!c.has(ASK_SYNI("退休"))&&/(^|[^\d])(1[6-9]|2\d)\s*岁/.test(s)||c.has(ASK_SYNI("投资"))&&/二十[一二三四五六七八九]?岁|十[六七八九]岁/.test(s)) c.add(ASK_SYNI("年轻"));
   if(c.has(ASK_SYNI("房贷"))&&/换|转/.test(s)) c.add(ASK_SYNI("refinance"));   // 单字（车、房、税）：记下来，但不拿掉，「买车」「房价」还要用
@@ -3438,7 +3544,7 @@ const ASK_GOALC=["车","房子","首期","首尔","夫妻","孩子","退休","�
 function askFind(text){
   const t=String(text||"").trim(); if(!t) return {list:[],sure:false,near:[]};
   const {docs,idf}=askIndex(), F=askFeat(t,true), nf=F.c.size+F.g.size+F.w.size;
-  const short=Array.from(t.replace(/\s+/g,"")).length<=6&&nf<=3, goals=ASK_GOALC.filter(g=>F.c.has(g)).length, carH=F.c.has(ASK_SYNI("车"))&&F.c.has(ASK_SYNI("房子"))&&ASK_GOALC.filter(g=>F.c.has(g)&&g!==ASK_SYNI("夫妻")).length===2, order=goals>=3&&!carH?(F.c.has(ASK_SYNI("先后"))?20:8):goals>=2&&!carH&&F.c.has(ASK_SYNI("先后"))?12:0, ch=carH&&/先/.test(t)?10:0, wb=/\d\s*岁|[十二三四五六七八九]十[一二三四五六七八九]?岁/.test(askBase(t))&&F.c.has(ASK_SYNI("比一比"))?8:0;   // 「我 30 岁有 10 万，算多吗」→ 以年龄来比
+  const short=Array.from(t.replace(/\s+/g,"")).length<=6&&nf<=3, goals=ASK_GOALC.filter(g=>F.c.has(g)).length, wg=/(^|[^刚已新])结婚(?!后|前|了|以后|之后|以前|之前|的|时)/.test(askBase(t)), carH=F.c.has(ASK_SYNI("车"))&&F.c.has(ASK_SYNI("房子"))&&ASK_GOALC.filter(g=>F.c.has(g)&&(wg||g!==ASK_SYNI("夫妻"))).length===2, order=goals>=3&&!carH?(F.c.has(ASK_SYNI("先后"))?20:8):goals>=2&&!carH&&F.c.has(ASK_SYNI("先后"))?12:0, ch=carH&&/先/.test(t)?10:0, wb=/\d\s*岁|[十二三四五六七八九]十[一二三四五六七八九]?岁/.test(askBase(t))&&(F.c.has(ASK_SYNI("比一比"))||/正常|normal|别人|人家|一般|平均|算可以|算好|算不错|ok吗|ok 吗/.test(askBase(t)))?8:0;   // 「我 30 岁有 10 万，算多吗」→ 以年龄来比
   const r=docs.map((d,i)=>{ const x=askScore(d,F,idf,short); if(order&&d.q.id==="order"){ x.s+=order; x.strong+=order; } if(ch&&d.q.id==="carhouse"){ x.s+=ch; x.strong+=ch; } if(wb&&d.q.id==="worth"){ x.s+=wb; x.strong+=wb; } return {q:d.q,s:x.s,st:x.strong,i}; }).filter(x=>x.s>0).sort((a,b)=>b.s-a.s||a.i-b.i);
   const top=r[0];
   const sure=!!top&&(top.st>0&&(top.s>=7||short&&top.s>=2.5));
@@ -3510,12 +3616,14 @@ function askBodyHTML(q,c,P){
     <div class="tool"><div class="tt">${a.tool.t}</div>${a.tool.h}</div>
     ${a.calc.map(x=>`<div class="para">${x}</div>`).join("")}
     ${a.fork?`<p class="fork"><span class="fl">看你的情况</span>${a.fork}</p>`:""}
-    <p class="flip">${a.re}</p>
+    <p class="flip">${flipB(a.re)}</p>
     <p class="so">${a.so}</p>
     ${ASKACTS.length?`<div class="aacts">${ASKACTS.map((x,i)=>`<button class="btn ${x.pri?"pri":"ghost"} sm" type="button" data-act="${i}">${esc(x.l)}</button>`).join("")}</div>`:""}
     ${(q.rel||[]).length?`<div class="rel"><span class="fl">接着问</span><div class="chips">${q.rel.map(id=>{ const r=ASK.find(x=>x.id===id); return r?`<button class="chip" type="button" data-rel="${id}">${esc(r.q)}</button>`:""; }).join("")}</div></div>`:""}
 `;
 }
+// 第 25 轮 S：「很多人以为」那段是普通段落，第一句加粗（不另外开一个框）
+const flipB=t=>{ const m=/^([^<。！？]{2,48}[。！？])/.exec(t||""); return m?`<b>${m[1]}</b>${t.slice(m[1].length)}`:t; };
 function askFromTxt(q,P){
   if(!ASKFROM||ASKFROM.id!==q.id) return ""; const ox=ASKX[q.id]||{}, e=ASKP[q.id]||{}, out=[];
   ASKFROM.xk.forEach(k=>{ if(ox[k]==null) return; out.push(k==="A"?`年龄 ${ox[k]} 岁`:`${ASK_CXL[k]} ${rm(ox[k])}`); });
@@ -3544,7 +3652,7 @@ function renderQList(c,cur){
     else{ const near=(R.sure?R.list:R.near).slice(0,3); askSuggest(c).concat(["ef","split","order"]).forEach(id=>{ const q=ASK.find(x=>x.id===id); if(q&&near.length<3&&!near.includes(q)) near.push(q); });
       html=`<p class="qnone">${R.sure?"这个类别里没有。其他类别":"这题还没有，"}最接近的是：</p>`+near.map(q=>item(q)).join(""); } }
   else{ const list=ASK.filter(q=>ASKCAT==="all"||q.cat===ASKCAT), sg=ASKCAT==="all"?askSuggest(c):[];
-    html=(sg.length?`<div class="qgrp">根据你的资料，先看这几题</div>${sg.map(id=>item(ASK.find(q=>q.id===id),true)).join("")}<div class="qgrp">全部题目</div>`:"")+list.map(q=>item(q)).join(""); }
+    html=(sg.length?`<div class="qgrp">根据你的资料，先看这几题</div>${sg.map(id=>item(ASK.find(q=>q.id===id),true)).join("")}<div class="qgrp">其他题目</div>`:"")+list.filter(q=>!sg.includes(q.id)).map(q=>item(q)).join(""); }
   box.innerHTML=html;
   box.querySelectorAll("[data-q]").forEach(b=>b.onclick=()=>ASKQ.trim()?askPickTyped(b.dataset.q):pickQ(b.dataset.q));
 }
@@ -3710,13 +3818,18 @@ function modal({title,sub,body,foot,form,onMount,focus,cls}){
   const f=(focus&&$(focus))||$("#sheetRoot .mbody input:not([type=hidden]),#sheetRoot .mbody select,#sheetRoot .mbody textarea")||$("#sheetRoot .mfoot .btn");
   if(f) setTimeout(()=>{ if(!f.isConnected) return; if(isPh()&&!/^(INPUT|TEXTAREA|SELECT)$/.test(f.tagName)){ const m=$("#sheetRoot .modal"); if(m){ m.tabIndex=-1; m.style.outline="none"; m.focus({preventScroll:true}); } } else f.focus(); },30);
 }
+// 关掉窗口后焦点回到原本的按钮；原本的按钮已经被重画（例如存钱后、暂停后），就找同一个 id / data-* 的新按钮，再不行就放到内容（#main），不会掉到 <body>
+function focusBack(el){ if(!el||el===document.body||!el.tagName) return; if(el.isConnected){ el.focus({preventScroll:true}); return; }
+  let k=el.id?"#"+CSS.escape(el.id):""; if(!k){ const ds=[...el.attributes].filter(a=>a.name.startsWith("data-")); if(ds.length) k=el.tagName.toLowerCase()+ds.map(a=>`[${a.name}="${CSS.escape(a.value)}"]`).join(""); }
+  let n=null; try{ n=k?[...document.querySelectorAll(k)].find(x=>x.offsetParent!==null&&!x.closest("#sheetRoot")):null; }catch(e){}
+  const m=$("#main"); (n||m)&&(n||m).focus({preventScroll:true}); }
 function closeSheet(){
   const sh=$("#shade"); if(!sh||sh.classList.contains("closing")) return;
   SHEET_AT=performance.now(); ovPop();
-  const done=()=>{ $("#sheetRoot").innerHTML=""; if(LASTFOCUS&&LASTFOCUS.isConnected&&LASTFOCUS!==document.body) LASTFOCUS.focus({preventScroll:true}); LASTFOCUS=null; setTimeout(flushPending,0); };
+  const done=()=>{ $("#sheetRoot").innerHTML=""; focusBack(LASTFOCUS); LASTFOCUS=null; setTimeout(flushPending,0); };
   if(REDUCE.matches){ done(); return; }
   const m=sh.querySelector(".modal"); let morph=!!m&&m.classList.contains("pz-morph"); if(morph&&m.style.transform){ m.classList.remove("pz-morph"); morph=false; } // 往下拉关掉的，照样往下走
-  sh.classList.add("closing"); CLOSE_T=setTimeout(done,morph?230:150);
+  sh.classList.add("closing"); CLOSE_T=setTimeout(done,DUR(1)); // 跟 CSS 关窗口的时间一样（--dur-1）
 }
 function confirmBox({title,text,sub,ok,danger,onOk}){
   modal({title,body:`<p class="ctext">${text}</p>${sub?`<p>${sub}</p>`:""}`,
@@ -3749,6 +3862,25 @@ function readNum(inputSel,{required,min,gt,label,max=MAXRM}={}){
   if(min!=null&&v<min) return {err:min===0?"不能是负数":`不能少过 ${min}`};
   return {v};
 }
+/* 第 25 轮 S：金额输入框显示千位逗号（1,234,567）。只管前面写「RM」的金额格子：
+   type=number 换成 type=text（数字格子放不了逗号），inputmode 照旧 decimal（手机照样跳数字键盘）。
+   el.value 读出来永远是没有逗号的数字（readNum 和别的程序照旧），只有画面上有逗号；打字、贴上、删除时光标留在同一个数字后面，删到逗号会直接删前面那个数字。 */
+const MNY_D=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value");
+const mnyRaw=s=>{ s=String(s==null?"":s).replace(/[^\d.\-]/g,""); const neg=s.charAt(0)==="-"; s=s.replace(/-/g,""); const i=s.indexOf("."); if(i>=0) s=s.slice(0,i+1)+s.slice(i+1).replace(/\./g,""); return (neg?"-":"")+s; };
+const mnyFmt=r=>{ const m=/^(-?)(\d*)(\.?\d*)$/.exec(r); return m?m[1]+m[2].replace(/\B(?=(\d{3})+(?!\d))/g,",")+m[3]:r; };
+const mnySig=s=>s.replace(/[^\d.\-]/g,"").length; // 光标前面有几个「数字、点、负号」
+function mnyPut(el,raw,sig){ const f=mnyFmt(raw); if(MNY_D.get.call(el)!==f) MNY_D.set.call(el,f); if(sig==null||document.activeElement!==el) return; let i=0,n=0; while(i<f.length&&n<sig){ if(/[\d.\-]/.test(f[i])) n++; i++; } try{ el.setSelectionRange(i,i); }catch(e){} }
+function mnyUp(el){ if(el.dataset.mny) return; el.dataset.mny="1"; const v=MNY_D.get.call(el);
+  el.type="text"; el.inputMode="decimal"; el.classList.add("mny"); if(!el.getAttribute("autocomplete")) el.setAttribute("autocomplete","off");
+  Object.defineProperty(el,"value",{configurable:true,get(){ return mnyRaw(MNY_D.get.call(this)); },set(x){ mnyPut(this,mnyRaw(x)); }});
+  mnyPut(el,mnyRaw(v));
+  el.addEventListener("beforeinput",e=>{ const s=MNY_D.get.call(el), a=el.selectionStart; if(a==null||a!==el.selectionEnd) return;
+    let raw=null,sig=0; if(e.inputType==="deleteContentBackward"&&a>1&&s[a-1]===","){ raw=s.slice(0,a-2)+s.slice(a-1); sig=mnySig(s.slice(0,a-2)); }
+    else if(e.inputType==="deleteContentForward"&&s[a]===","&&a+1<s.length){ raw=s.slice(0,a+1)+s.slice(a+2); sig=mnySig(s.slice(0,a)); }
+    if(raw==null) return; e.preventDefault(); mnyPut(el,mnyRaw(raw),sig); el.dispatchEvent(new Event("input",{bubbles:true})); });
+  el.addEventListener("input",()=>{ const s=MNY_D.get.call(el), c=el.selectionStart; mnyPut(el,mnyRaw(s),c==null?null:mnySig(s.slice(0,c))); }); }
+const mnyScan=()=>document.querySelectorAll('.inp input[type=number]:not([data-mny])').forEach(el=>{ const sp=el.parentElement&&el.parentElement.querySelector(":scope>span"); if(sp&&/RM/.test(sp.textContent)) mnyUp(el); });
+try{ new MutationObserver(mnyScan).observe(document.documentElement,{childList:true,subtree:true}); mnyScan(); }catch(e){}
 function ymOptions(sel){ const out=[]; let found=false; for(let i=1;i<=480;i++){ const v=addMonthsYM(i); if(v===sel) found=true; out.push(`<option value="${v}"${v===sel?" selected":""}>${ymLabel(v)}${i<=36?"（"+durTxt(i)+"后）":""}</option>`); }
   if(sel&&!found) out.unshift(`<option value="${sel}" selected>${ymLabel(sel)}（已过）</option>`); return out.join(""); }
 
@@ -3821,7 +3953,7 @@ function openAdd(prefill,over){
         const rk=tmp?`<dt>排第几</dt><dd id="tRank"><div class="rkpick"><div class="inp"><select id="aPos" aria-label="排第几">${Array.from({length:N+1},(_,i)=>`<option value="${i}"${i===POS?" selected":""}>第 ${i+1}${i===N?"（最后）":`（${esc(itemName(vis[i]))}前面）`}</option>`).join("")}</select></div></div><div class="rkout" id="tRankOut">${typeNow()==="emergency"&&POS===0?'<span class="dim">Brader 的顺序：救命的钱排第一，你也可以改。</span><br>':""}${rankImpact(tmp,POS)}</div></dd>`:"";
         const sum=`${esc($("#aName").value.trim()||"这个目标")} · ${rm(t)} · ${ymLabel(due)}`, fOpen=!$("#aFields").hidden;
         const tgt=`<button class="atgt" type="button" id="aTgt" aria-controls="aFields" aria-expanded="${fOpen}"><span class="atgt-t"><span>目标 <b>${rm(t)}</b></span> · <span>期限 <b>${ymLabel(due)}</b></span></span><span class="atgt-e">${svgI("pen")}${fOpen?"收起":"改"}</span></button>`;
-        if(SH) box.innerHTML=`<div class="ares late" id="aHero">${tgt}<span class="an">照你现在的钱</span><b class="ad">${SH.L>=1?(isFinite(SH.L)?`会晚 ${durTxt(SH.L)}`:"到期也存不够"):N&&POS>=N?"排在最后，这个月分不到钱":"这个月分不到钱"}</b>${SH.L>=1?`<span class="am" id="tCalc">要准时：每天 ${dayRM(m)} · 每月 ${rm(m)}</span>${FIX?`<button class="btn ghost sm aext" type="button" id="tExt">改成 ${ymLabel(FIX)} 就准时</button>`:easy?`<button class="btn ghost sm aext" type="button" id="tExt">改成 ${ymLabel(due2)}（每月 ${rm(m2)}）</button>`:""}`:`<span class="am" id="tCalc">照先后顺序会准时：前面的存完，钱会转过来</span>`}</div>
+        if(SH) box.innerHTML=`<div class="ares${SH.L>=1?" late":""}" id="aHero">${tgt}<span class="an">${SH.L>=1?"照你现在的钱":esc($("#aName").value.trim()||"这个目标")}</span><b class="ad">${SH.L>=1?(isFinite(SH.L)?`会晚 ${durTxt(SH.L)}`:"到期也存不够"):`每月 ${rm(m)}`}</b>${SH.L>=1?`<span class="am" id="tCalc">要准时：每天 ${dayRM(m)} · 每月 ${rm(m)}</span>${FIX?`<button class="btn ghost sm aext" type="button" id="tExt">改成 ${ymLabel(FIX)} 就准时</button>`:easy?`<button class="btn ghost sm aext" type="button" id="tExt">改成 ${ymLabel(due2)}（每月 ${rm(m2)}）</button>`:""}`:`<span class="am" id="tCalc">${ymLabel(due)} 准时 · 每天 ${dayRM(m)}</span><span class="am aq">${N&&POS>=N?"排在最后，":""}这个月先分不到钱：前面的存完，钱会转过来。</span>`}</div>
           <div class="est"><dl><dt>放哪里</dt><dd id="tOpt"><b>${O.name}</b> <span class="dim">${O.range} · ${O.risk}</span>${O.brief?`<small class="obrief">${O.brief}</small>`:""}</dd>${rk}</dl>
           <details class="awhy" id="aWhy"${WHY?" open":""}><summary>为什么？</summary><div class="awhy-b" id="aWhyB"><p>${sum}</p><p id="tEase">${ease}</p></div></details></div>`;
         else         box.innerHTML=`<div class="ares" id="aHero">${tgt}<span class="an">${esc($("#aName").value.trim()||"这个目标")}</span>${m<=0?`<b class="ad">已经存够了</b>`:`<b class="ad">每天存 ${dayRM(m)}</b><span class="am" id="tCalc">每月 ${rm(m)}${treat(m)?` · ${treat(m)}`:""}</span>`}</div>
@@ -3854,7 +3986,16 @@ function openAdd(prefill,over){
       $("#aFold").onclick=()=>setMore($("#aFields").hidden);
       $("#aText").addEventListener("input",e=>{ fieldErr("#fText",""); if(e.isComposing) return; clearTimeout(gT); gT=setTimeout(()=>runGuess(),260); });
       $("#aText").addEventListener("compositionend",()=>{ clearTimeout(gT); gT=setTimeout(()=>runGuess(),120); });
-      $("#aText").addEventListener("keydown",e=>{ if(e.key!=="Enter"||e.isComposing) return; e.preventDefault(); runGuess("go"); if(window.matchMedia&&matchMedia("(pointer:coarse)").matches) e.target.blur(); });
+      $("#aText").addEventListener("keydown",e=>{ if(e.key!=="Enter"||e.isComposing) return; e.preventDefault();
+        // 第 25 轮：电脑上已经算好（看得到结果）就等于按「建立目标」，跟存钱窗口一样；手机的「完成」键照旧只收起键盘
+        const txt=e.target.value.trim(), ready=()=>!!txt&&!!G&&G.src===txt&&!$("#aToDebt")&&+$("#aTarget").value>0;
+        if(!isPh()&&ready()){ const f=$("#addForm"); if(f.requestSubmit) f.requestSubmit(); else f.dispatchEvent(new Event("submit",{cancelable:true})); return; }
+        runGuess("go"); if(window.matchMedia&&matchMedia("(pointer:coarse)").matches) e.target.blur();
+        if(isPh()||$("#aToDebt")) return;
+        if(!txt){ fieldErr("#fText","先写一句你想完成的事"); return; }
+        let h=$("#aHint"); if(!h){ h=document.createElement("p"); h.id="aHint"; h.className="sub ahint"; h.setAttribute("aria-live","polite"); $("#fText").appendChild(h); e.target.addEventListener("input",()=>{ const x=$("#aHint"); if(x) x.remove(); },{once:true}); }
+        if(ready()) h.textContent="算好了，看一下下面的数字，再按 Enter 就建立目标。";
+        else { h.textContent="估不出要多少钱，在下面填「目标金额」，再按 Enter。"; const t=$("#aTarget"); if(t&&!t.closest("[hidden]")) t.focus(); } });
       $("#sheetRoot").querySelectorAll(".chip").forEach(c=>c.onclick=()=>{ $("#aText").value=c.textContent; runGuess("reset"); });
       [["#aTarget","target"],["#aSaved","saved"],["#aName","name"]].forEach(([id,k])=>$(id).addEventListener("input",()=>{ TOUCH.add(k); fieldErr("#f"+id.slice(2),""); calc(); }));
       $("#aDue").addEventListener("change",()=>{ TOUCH.add("due"); calc(); });
@@ -3930,12 +4071,12 @@ function openUpdate(g){
         const snap=undoSnap(), view={page:VIEW.page,id:VIEW.id}, s0=g.saved, H0=mode==="add"?heroSnap():null;
         g.log.push({id:uid(),d,a:mode==="out"?-v:mode==="set"?r2(v+UP):v,k:mode==="set"?"set":"add",n:$("#uNote").value.trim()}); recomputeSaved(g); save(); if(mode==="add") askSafe();
         if(ph&&mode==="add"&&pzMotion()&&g.saved>s0){ const done=g.saved>=g.target&&g.status==="active", hit=!done&&wpN(g.saved)>wb?wps[wpN(g.saved)-1]:null, from=$("#uHold").getBoundingClientRect(); closeSheet();
-          pzDepositStage(g,v,s0,done,hit,from,()=>{ if(done){ completeGoal(g,snap,view,true); return; } heroRender(H0); offerUndo(`存好了 ${rmAmt(v)}，现在 ${pctOf(g,g.saved)}%`+(hit?`，${hit.hit}`:""),snap,view,nextUp(g)); }); return; }
+          pzDepositStage(g,v,s0,done,hit,from,()=>{ if(done){ completeGoal(g,snap,view,true); return; } heroRender(H0); offerUndo(`存好了 ${rmAmt(v)}，现在 ${pctOf(g,g.saved)}%`+(hit?`，${hit.hit}`:"")+freeGain(v),snap,view,nextUp(g)); }); return; }
         const finish=()=>{ closeSheet();
         if(g.saved>=g.target&&g.status==="active"){ buzz("full"); completeGoal(g,snap,view); }
         else { const hit=wpN(g.saved)>wb?wps[wpN(g.saved)-1]:null;
           heroRender(H0); if(g.saved>s0){ sfx(hit?"milestone":"coin"); if(hit) buzz("ms"); }
-          offerUndo((mode==="out"?`已取出 ${rmAmt(v)}`:mode==="set"?`总额改好了，现在一共 ${rm(g.saved)}`:`存好了 ${rmAmt(v)}，现在 ${pctOf(g,g.saved)}%`)+(hit?`，${hit.hit}`:""),snap,view,mode==="add"?nextUp(g):null);
+          offerUndo((mode==="out"?`已取出 ${rmAmt(v)}`:mode==="set"?`总额改好了，现在一共 ${rm(g.saved)}`:`存好了 ${rmAmt(v)}，现在 ${pctOf(g,g.saved)}%`)+(hit?`，${hit.hit}`:"")+(mode==="add"?freeGain(v):""),snap,view,mode==="add"?nextUp(g):null);
           if(hit) setTimeout(()=>{ const rg=$("#main .hero .ring"), b=rg?rg.getBoundingClientRect():null; milestoneBurst(b?b.left+b.width/2:innerWidth/2,b?b.top+b.height/2:innerHeight/3); },260); } };
         if(fxOn()){ const ob=$("#uOk"); ob.classList.add("doneok"); ob.textContent="✓ 已更新"; ob.disabled=true; setTimeout(finish,420); } else finish(); }
     }});
@@ -3975,26 +4116,30 @@ function openEdit(g){
 }
 
 /* ---- profile ---- */
+// 第 25 轮 S：工作情况的选项只写种类，救命的钱要存几个月写在下面一行（手机选项才不会被切掉）
+const jobHint=j=>j==="biz"||j==="pre"?"救命的钱：存 12 个月的开销":"救命的钱：净收入 RM5,000 以下存 3 个月的开销，以上存 6 个月";
 function openProfile(){
   modal({title:"我的资料",sub:"用来算每个月够不够存、救命的钱要多少，也用在财务健康检查。不填也可以用。",form:"pForm",
     body:`<div class="two">
-        <div class="field" id="fInc"><label for="sInc">每月净收入</label><div class="inp"><span>RM</span><input id="sInc" type="number" inputmode="decimal" min="0" step="any" value="${S.income||""}"></div><div class="ferr"></div></div>
+        <div class="field" id="fInc"><label for="sInc" id="lInc">${incOn()?"平常每月收入":"每月净收入"}</label><div class="inp"><span>RM</span><input id="sInc" type="number" inputmode="decimal" min="0" step="any" value="${(incOn()?S.incAvg:S.income)||""}"></div><div class="ferr"></div></div>
         <div class="field" id="fExp"><label for="sExp">每月总开销</label><div class="inp"><span>RM</span><input id="sExp" type="number" inputmode="decimal" min="0" step="any" value="${S.expense||""}"></div><div class="ferr"></div></div>
-        <div class="field" id="fDebt"><label for="sDebt">每月要还的债</label><div class="inp"><span>RM</span><input id="sDebt" type="number" inputmode="decimal" min="0" step="any" value="${S.debt||""}"${liveDebts().length?" disabled":""}></div><span class="sphint">${liveDebts().length?"由还债计划自动计算":"已经算在总开销里"}</span><div class="ferr"></div></div>
+        <div class="field" id="fDebt"><label for="sDebt">每月要还的债</label><div class="inp"><span>RM</span><input id="sDebt" type="number" inputmode="decimal" min="0" step="any" value="${S.debt||""}"${liveDebts().length?" disabled":""}></div><span class="sphint">${liveDebts().length?'<span class="lockt">由还债计划自动算，这里改不了</span> <button class="linkbtn" type="button" id="sDebtGo">去还债页 ›</button>':"已经算在总开销里"}</span><div class="ferr"></div></div>
         <div class="field" id="fAge"><label for="sAge">年龄</label><div class="inp"><input id="sAge" type="number" inputmode="numeric" min="0" max="100" step="1" value="${S.age||""}"></div><div class="ferr"></div></div></div>
+      ${incFieldsHTML()}
       <div class="field"><label for="sJob">工作情况</label><div class="inp"><select id="sJob">
-        <option value="auto"${S.job==="auto"?" selected":""}>打工（净收入 RM5,000 以下救命钱 3 个月，以上 6 个月）</option>
-        <option value="biz"${S.job==="biz"?" selected":""}>自己做生意（救命钱 12 个月）</option>
-        <option value="pre"${S.job==="pre"?" selected":""}>打工但准备创业（救命钱 12 个月）</option></select></div></div>
+        <option value="auto"${S.job==="auto"?" selected":""}>打工</option>
+        <option value="biz"${S.job==="biz"?" selected":""}>自己做生意</option>
+        <option value="pre"${S.job==="pre"?" selected":""}>打工，准备创业</option></select></div><span class="sphint" id="sJobH">${jobHint(S.job)}</span></div>
       <p class="sub" style="margin:0 0 6px">净收入是扣完 EPF、SOCSO、所得税之后真正进户口的钱。不知道每月开销多少？<button class="linkbtn" type="button" id="pSpend">帮我算</button></p>`,
     foot:`<button class="btn ghost" type="button" id="pCancel">取消</button><button class="btn pri" type="submit" id="sSave">保存</button>`,
     onMount:()=>{
-      $("#pCancel").onclick=closeSheet; $("#pSpend").onclick=()=>openSpend();
+      $("#pCancel").onclick=closeSheet; incBind(); $("#pSpend").onclick=()=>openSpend();
+      $("#sJob").onchange=()=>{ $("#sJobH").textContent=jobHint($("#sJob").value); }; if($("#sDebtGo")) $("#sDebtGo").onclick=()=>{ closeSheet(); go("debt"); }; // 第 25 轮 S
       $("#pForm").onsubmit=e=>{ e.preventDefault();
         const F=[["#sInc","#fInc"],["#sExp","#fExp"],["#sDebt","#fDebt"]].map(([i,f])=>{ const r=readNum(i,{min:0,max:1e7,label:"金额"}); fieldErr(f,r.err||""); return r; });
         const a=readNum("#sAge",{min:0,max:1e9}); let aErr=a.err||(a.v!=null&&a.v>100?"年龄不能超过 100":""); fieldErr("#fAge",aErr);
         const bad=F.findIndex(r=>r.err); if(bad>=0){ $(["#sInc","#sExp","#sDebt"][bad]).focus(); return; } if(aErr){ $("#sAge").focus(); return; }
-        S.income=F[0].v||0; S.expense=F[1].v||0; S.debt=F[2].v||0; S.age=a.v||30; S.job=$("#sJob").value; if(debtList().length) rebaseDebt(); save(); closeSheet(); toast("已保存"); render(); maybeEFFix(); };
+        const IV=incRead(F[0]); if(!IV) return; incPut(IV); S.expense=F[1].v||0; S.debt=F[2].v||0; S.age=a.v||30; S.job=$("#sJob").value; if(debtList().length) rebaseDebt(); save(); closeSheet(); toast("已保存"); render(); maybeEFFix(); };
     }});
 }
 
@@ -4003,7 +4148,7 @@ function openBackup(){ const P=prevData(), PV=P&&dataSum(P.d.goals,P.d.S.debts);
   const bkDays=S.lastBackup?daysAgo(S.lastBackup):null;
   modal({title:"备份与恢复",sub:CLOUD_STATE==="synced"?"资料存在你的 claude.ai 账号，手机和电脑会同步。想多一份保险，可以下载备份。":"资料只存在这台设备的这个浏览器。换手机、换电脑、清浏览器之前，先下载备份。",
     body:`<p class="cur">${bkDays==null?"还没备份过。":bkDays<=0?"今天备份过。":`上次备份：${dLabel(S.lastBackup)}（${bkDays} 天前）`}</p>
-      <div class="bk"><button class="btn pri" type="button" id="bOut">${svgI("save")}下载备份</button><button class="btn ghost" type="button" id="bInBtn">还原备份</button>${PHONE?`<button class="btn ghost" type="button" id="bPaste">贴上资料</button>`:""}<input id="bIn" type="file" accept="application/json,.json" hidden></div>
+      ${canSend()?sendBoxHTML():""}<div class="bk"><button class="btn ${canSend()?"ghost":"pri"}" type="button" id="bOut">${svgI("save")}下载备份</button><button class="btn ghost" type="button" id="bInBtn">还原备份</button>${PHONE?`<button class="btn ghost" type="button" id="bPaste">贴上资料</button>`:""}<input id="bIn" type="file" accept="application/json,.json" hidden></div>${canSend()?"":sendBoxHTML()}
       ${PV?`<p class="sub" style="margin:10px 0 0">改错了？这台设备还留着上一份资料（${PV.n} 个目标 · 已存 ${rm(PV.saved)}）。<button class="linkbtn" type="button" id="bPrev">换回上一份</button></p>`:""}
       ${(()=>{ try{ return localStorage.getItem(BROKEN_KEY)?`<p class="sub" style="margin:10px 0 0">之前有一份读不出来的资料另外存着。<button class="linkbtn" type="button" id="bBroken">下载它</button></p>`:""; }catch(e){ return ""; } })()}
       <p class="sub" style="margin:12px 0 6px">还原会用备份文件里的资料，取代现在这里的全部资料。</p>`,
@@ -4011,7 +4156,7 @@ function openBackup(){ const P=prevData(), PV=P&&dataSum(P.d.goals,P.d.S.debts);
     focus:"#bOut",
     onMount:()=>{
       $("#bClose").onclick=closeSheet; $("#bInBtn").onclick=()=>$("#bIn").click();
-      $("#bOut").onclick=downloadBackup;
+      $("#bOut").onclick=downloadBackup; $("#bSend").onclick=()=>sendBackup();
       if($("#bPaste")) $("#bPaste").onclick=pasteRestore;
       if($("#bPrev")) $("#bPrev").onclick=()=>askRestore(P.v,{prev:1});
       if($("#bBroken")) $("#bBroken").onclick=()=>{ let t=""; try{ t=localStorage.getItem(BROKEN_KEY)||""; }catch(e){} if(t) dlText(t,"读不出来的资料-"+today()+".json"); };
@@ -4034,7 +4179,7 @@ function downloadBackup(){
     if(f&&navigator.canShare({files:[f]})){ navigator.share({files:[f]}).then(()=>done("备份已保存")).catch(e=>{ if(e&&e.name==="AbortError") undo(); else saveFile(); }); return; } }
   saveFile();
 }
-function applyBackup(d,quiet){ const c=loadData(d); if(c.why) throw new Error(c.why); d=c.d; const gs=d.goals.map(norm); ["debts","debtBase","debtUpd","debtWins","spend","order","debtX","mplan","checks"].forEach(k=>{ delete S[k]; }); /* 发薪日留着（备份里有就用备份的） */ S=Object.assign(S,d.S||{}); GOALS=gs; save(); obSet("bk",dataSig()); closeSheet(); if(!quiet) toast("已还原 "+GOALS.length+" 个目标"); go("overview"); }
+function applyBackup(d,quiet){ const c=loadData(d); if(c.why) throw new Error(c.why); d=c.d; const gs=d.goals.map(norm); ["debts","debtBase","debtUpd","debtWins","spend","order","debtX","mplan","checks","incVar","incAvg","incAsk"].forEach(k=>{ delete S[k]; }); /* 发薪日留着（备份里有就用备份的） */ S=Object.assign(S,d.S||{}); GOALS=gs; save(); obSet("bk",dataSig()); closeSheet(); if(!quiet) toast("已还原 "+GOALS.length+" 个目标"); go("overview"); }
 /* 还原之前先给用户看清楚：备份里有什么、现在这里有什么，按「取代」才换；换了以后还可以按「撤销」换回来。
    这里还没有资料（第一次打开），就直接还原，没有东西会不见。 */
 const dataSum=(goals,debts)=>{ const gs=Array.isArray(goals)?goals.filter(Boolean):[], ds=Array.isArray(debts)?debts.filter(Boolean):[];
@@ -4061,6 +4206,136 @@ function restoreFile(f,inp){ if(!f) return; const r=new FileReader(); r.onload=(
     const d=loadData(String(r.result)).m; // 读不懂 → undefined；旧的备份先升到最新版再看
     if(!d||!Array.isArray(d.goals)){ toast("这个文件不是规划器的备份。请选名字像「财务目标备份-日期.json」的文件","err"); return; }
     askRestore(d); }; r.readAsText(f); }
+
+/* ================= 传给自己（第 25 轮 B）：把备份传到自己的 WhatsApp / Telegram / 电邮 / iCloud =================
+   资料只在这台设备。手机用系统的分享：能分享文件就分享备份文件（.json），不能就分享备份码（BRADER1:… 文字）。
+   分享真的成功（不是取消）才算「备份过了」（S.lastBackup、OB.bk，跟下载备份一样）；取消什么都不做，也不显示错误。
+   电脑（或分享不了）：下载备份文件 + 复制备份码，窗口里说清楚怎么传、怎么还原。资料还是只在用户自己手上。 */
+function canSend(){ return PHONE&&typeof navigator.share==="function"; }
+function bkMark(){ S.lastBackup=today(); save(); obSet("bk",dataSig()); ERR_HOLD=0; }
+function sendTip(){ return "换手机时：在新手机打开 Brader →「备份与恢复」→「还原备份」选那个文件，或按「贴上资料」贴上备份码。"; }
+function sendCodeTxt(){ return "Brader 财务目标的备份（"+dLabel(today())+"）。换手机时：打开 Brader →「备份与恢复」→「贴上资料」，把这整段贴进去。\n\n"+toCode(); }
+// full = 写完整「传给自己（WhatsApp、Telegram…）」；不然只写「传给自己」（小按钮）
+function sendBtn(id,pri,sm,full){ return `<button class="btn ${pri?"pri":"ghost"}${sm?" sm":""}" type="button" id="${id}"${full?"":` aria-label="传给自己（WhatsApp、Telegram…）"`}>${full?svgI("share"):""}传给自己${full?"（WhatsApp、Telegram…）":""}</button>`; }
+function sendBoxHTML(){ return `<div class="sendbk">${sendBtn("bSend",canSend(),0,1)}<p class="sub">传给你自己；Brader 看不到你的资料。${sendTip()}</p></div>`; }
+// 对账卡底部：手机「传给自己」是主按钮（下载的文件还在同一台手机）；电脑「下载备份」是主按钮
+function bkPair(k){ const dl=p=>`<button class="btn ${p?"pri":"ghost"} sm" type="button" id="${k}Bak">下载备份</button>`; return canSend()?sendBtn(k+"Send",1,1)+dl(0):dl(1)+sendBtn(k+"Send",0,1); }
+// 工具页「留住你的计划」的备份那行
+function kbBakRow(){ const b=(id,t)=>`<button class="linkbtn kb-b" type="button" id="${id}">${t} ›</button>`;
+  return `<div class="kb-r kb-bak"><span class="kb-ic" aria-hidden="true">${svgI("save")}</span><span class="kb-t">有新资料还没备份<span class="vh">：传给自己的 WhatsApp、Telegram 或电邮，或者下载一份。换手机或资料不见时可以一键恢复。</span></span><span class="kb-bs">${canSend()?b("kSend","传给自己")+b("kBak","下载"):b("kBak","下载")+b("kSend","传给自己")}</span></div>`; }
+// after：分享成功以后先做的事（对账卡：把那个月标成对完）
+function sendBackup(after){ const json=JSON.stringify(saveObj(),null,1), fn="财务目标备份-"+today()+".json";
+  if(!canSend()){ sendPc(json,fn,after,0); return; }
+  let d=null; try{ const f=new File([json],fn,{type:"application/json"}); if(navigator.canShare&&navigator.canShare({files:[f]})) d={files:[f]}; }catch(e){}
+  if(!d) d={title:"Brader 财务目标备份",text:sendCodeTxt()};
+  let p; try{ p=navigator.share(d); }catch(e){ p=Promise.reject(e); }
+  return Promise.resolve(p).then(()=>{ if(after) after(); bkMark(); closeSheet(); render(); toast(d.files?"传好了。换手机时，在「备份与恢复」选这个文件就能还原":"传好了。换手机时，在「备份与恢复」按「贴上资料」贴上它","ok",{ms:5000}); },
+    e=>{ if(e&&e.name==="AbortError") return; sendPc(json,fn,after,1); }); }
+function sendPc(json,fn,after,failed){
+  if(window.claude&&typeof window.claude.use==="function"){ downloadBackup(); return; }
+  const cp=copyText(toCode()), blob=new Blob([json],{type:"application/json"}), a=document.createElement("a"), url=URL.createObjectURL(blob);
+  a.href=url; a.download=fn; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url),30000);
+  if(after) after(); bkMark(); render();
+  return cp.then(ok=>{ modal({title:"传给自己",sub:failed?"分享没有成功，所以帮你做好了这两样：":(PHONE?"这里":"这台电脑")+"不能直接分享，所以帮你做好了这两样：",
+    body:`<ul class="sendl"><li>${svgI("check")}<span>下载了备份文件「${esc(fn)}」</span></li><li class="${ok?"":"no"}">${ok?svgI("check"):svgI("alert")}<span id="sdCode">${ok?"复制了备份码（一长串字）":"备份码复制不了，用文件就好"}</span></li></ul>
+      <p class="ctext">打开 WhatsApp、Telegram 或电邮，把文件拖进去（或贴上备份码），传给你自己。</p>
+      <p class="sub">传给你自己；Brader 看不到你的资料。${sendTip()}</p>`,
+    foot:`<button class="btn ghost" type="button" id="sdCopy">再复制一次备份码</button><button class="btn pri" type="button" id="sdOk">知道了</button>`,focus:"#sdOk",
+    onMount:()=>{ $("#sdOk").onclick=closeSheet; $("#sdCopy").onclick=async()=>{ const r=await copyText(toCode()), b=$("#sdCopy"); if(b) b.textContent=r?"✓ 已复制":"复制不了，用文件就好"; }; }}); }); }
+
+/* ================= 年度回顾（第 25 轮 B） =================
+   只看资料，不改资料。1 月看的是去年。
+   存了多少 = 存钱减取出（「改总额」不算，目标之间转来转去也不算）；base 的记录是改目标以前真的存的，照算。
+   债少了多少 = 每笔债年初的余额 − 年底（或今天）的余额（照用户更新的账单）。
+   首页小卡：12 月 1 日到隔年 1 月 31 日；按 × 记在 OB.yrOff（这台设备，记年份），那一年不再出现。 */
+function yrOf(){ const d=new Date(); return d.getMonth()===0?d.getFullYear()-1:d.getFullYear(); }
+function yrData(Y){ const y=String(Y), td=today(), nowYM=td.slice(0,7), over=nowYM.slice(0,4)>y, endYM=over?y+"-12":nowYM, yEnd=over?y+"-12-31":td, y0=y+"-01-01", inY=d=>String(d||"").slice(0,4)===y&&String(d)<=yEnd;
+  let ins=0, outs=0, n=0, sets=0, first=""; const mon={}, dep=new Set();
+  GOALS.forEach(g=>{ if(inY(g.start)&&(!first||g.start<first)) first=g.start;
+    (g.log||[]).forEach(l=>{ if(!inY(l.d)) return; if(!first||l.d<first) first=l.d; if(l.k==="set"){ sets++; return; } if(l.mv) return;
+      const a=+l.a||0, m=l.d.slice(0,7); if(a>0){ ins+=a; n++; dep.add(m); } else if(a<0) outs-=a; mon[m]=(mon[m]||0)+a; }); });
+  debtList().forEach(x=>{ if(inY(x.start)&&(!first||x.start<first)) first=x.start; });
+  const old=GOALS.some(g=>g.start<y0||(g.log||[]).some(l=>l.d<y0))||debtList().some(x=>x.start<y0), from=old||!first?y+"-01":first.slice(0,7);
+  const best=Object.keys(mon).filter(m=>mon[m]>=.5).sort((a,b)=>mon[b]-mon[a]||a.localeCompare(b))[0]||"";
+  const done=GOALS.filter(g=>g.status==="done"&&inY(g.doneAt));
+  const balAt=(x,d)=>{ if(x.paidAt&&x.paidAt<=d) return 0; const L=(x.log||[]).filter(l=>l.d<=d); return L.length?L.reduce((p,l)=>l.d>=p.d?l:p).b:x.startBal; };
+  const debts=debtList().filter(x=>x.start<=yEnd&&!(x.paidAt&&x.paidAt<y0)).map(x=>({x,b0:x.start<y0?balAt(x,(Y-1)+"-12-31"):x.startBal,b1:over?balAt(x,yEnd):(x.paidAt?0:x.bal)}));
+  const less=debts.reduce((a,o)=>a+Math.max(0,o.b0-o.b1),0), paid=debts.filter(o=>inY(o.x.paidAt)).map(o=>o.x);
+  const ef=GOALS.filter(g=>g.type==="emergency"&&g.status!=="paused"), efS=ef.reduce((a,g)=>a+Math.max(0,g.saved),0);
+  const live=activeSorted().filter(g=>g.saved<g.target), next=Math.round(live.reduce((a,g)=>a+mInfo(g).share,0));
+  const near=live.map(g=>({g,p:Math.min(1,stat(g).pct)})).sort((a,b)=>b.p-a.p)[0]||null;
+  return {Y,from,endYM,over,span:Math.max(1,ymDiff(from,endYM)+1),ins:r2(ins),outs:r2(outs),net:r2(ins-outs),n,months:dep.size,best,bestA:best?r2(mon[best]):0,sets,done,debts,less:r2(less),paid,
+    ef:ef.length,efS,efM:ef.length&&S.expense>0?efS/S.expense:null,efRec:efMonths(S),next,near}; }
+// 「2026 一整年」「11 月到今天」「这个月」
+function yrSpan(D){ const fm=Number(D.from.slice(5,7)), em=Number(D.endYM.slice(5,7));
+  if(D.span<=1) return D.over?`${D.Y} 年 ${em} 月`:"这个月"; if(fm===1) return D.over?`${D.Y} 一整年`:`${D.Y} 年到今天`; return D.over?`${fm} 月到 12 月`:`${fm} 月到今天`; }
+const yrM1=v=>String(Math.floor(v*10+1e-9)/10);
+// 一行一件事。money = rm（画面，跟着「遮住金额」）/ rmRaw（图片）/ null（图片不显示金额）；count = 加一行「存钱几次」
+function yrRows(D,money,count){ const R=[], M=money||(()=>""), has=!!money;
+  if(count&&D.n) R.push({ic:"piggy",t:`存钱 ${D.n} 次`,d:D.span>1?`${D.span} 个月里，有 ${D.months} 个月存了钱`:""});
+  if(D.done.length) R.push({ic:"trophy",t:`完成了 ${D.done.length} 个目标`,d:D.done.map(g=>iconE(g)+" "+g.name).join("、"),c:"good"});
+  else if(D.near&&D.near.p>0) R.push({ic:"trophy",t:"还没有完成的目标",d:`最接近的是「${D.near.g.name}」，已经 ${Math.floor(D.near.p*100)}%`});
+  if(D.debts.length){ const n=D.paid.length, ls=has&&D.less>=.5;
+    R.push(n||D.less>=.5?{ic:"debt",t:ls?`债少了 ${M(D.less)}`:n?`还清了 ${n} 笔债`:"债少了",d:n?(ls?`还清了 ${n} 笔：`:"")+D.paid.map(x=>x.name).join("、"):"照你更新的账单算",c:n?"good":""}
+      :{ic:"debt",t:"债还没少下来",d:"每个月照账单更新一次，就看得到它变少"}); }
+  if(D.months>=2&&D.best) R.push({ic:"trend",t:`存最多是 ${monLabel(D.best)}`,d:has?`那个月存了 ${M(D.bestA)}`:""});
+  if(D.outs>=.5) R.push({ic:"receipt",t:has?`取出 ${M(D.outs)}`:"有取出过",d:(has?`存进 ${M(D.ins)}，取出 ${M(D.outs)}。`:"")+"钱用在需要的地方，记下来就好。"});
+  if(D.ef) R.push(D.efS<1?{ic:"shield",t:"救命的钱还没开始存",d:`Brader 建议存 ${D.efRec} 个月的开销`}:D.efM!=null?{ic:"shield",t:`救命的钱够 ${yrM1(D.efM)} 个月`,d:D.efM>=D.efRec-.05?`存够 Brader 建议的 ${D.efRec} 个月开销了`:`Brader 建议存 ${D.efRec} 个月的开销`,c:D.efM>=D.efRec-.05?"good":""}
+      :{ic:"shield",t:has?`救命的钱存了 ${M(D.efS)}`:"救命的钱在存了",d:"在「我的资料」填每月开销，就知道够几个月"});
+  else R.push({ic:"shield",t:"还没有救命的钱",d:`Brader 的第一步：先存 ${D.efRec} 个月的开销`});
+  if(has&&D.next>=1){ const dec=new Date().getMonth()===11; R.push({ic:"cal",t:dec?`${D.Y+1} 年 1 月大约要存 ${M(D.next)}`:`这个月要存 ${M(D.next)}`,d:"照现在的计划算，跟首页同一个数字"}); }
+  return R; }
+function yrHeroHTML(D){ const fm=Number(D.from.slice(5,7)), late=fm>1?`<span class="yr-s">你从 ${fm} 月开始用 Brader。</span>`:"";
+  if(!D.n) return `<span class="yr-l">${yrSpan(D)}</span><b class="yr-big tx">还没记过存钱</b><span class="yr-s">存了钱按「存钱」记下来，明年这里就有你的数字。</span>${late}`;
+  const cnt=`存钱 ${D.n} 次${D.span>1?` · ${D.months} 个月有存`:""}`;
+  if(D.net<.5) return `<span class="yr-l">${yrSpan(D)}</span><span class="yr-k">存进去的钱</span><b class="yr-big">${rm(D.ins)}</b><span class="yr-s">${cnt}。取出的比存的多，明年再来。</span>${late}`;
+  return `<span class="yr-l">${yrSpan(D)}</span><span class="yr-k">存下来的钱</span><b class="yr-big">${rm(D.net)}</b><span class="yr-s">${cnt}</span>${late}`; }
+function openYear(){ const Y=yrOf(), D=yrData(Y), R=yrRows(D,rm,0);
+  modal({title:`你的 ${Y}`,cls:"yrm",
+    body:`<section class="card hero yr-hero" aria-label="${Y} 年度回顾">${yrHeroHTML(D)}</section>
+      <div class="yr-list">${R.map(r=>`<div class="yr-row${r.c?" "+r.c:""}"><span class="yr-ri" aria-hidden="true">${svgI(r.ic)}</span><div><b>${esc(r.t)}</b>${r.d?`<span class="d">${esc(r.d)}</span>`:""}</div></div>`).join("")}</div>
+      ${D.sets?`<p class="sub yr-note">「改总额」改出来的数字（例如利息、对余额）没有算在「存下来的钱」里。</p>`:""}
+      <div class="yr-img"><label class="euchk"><input type="checkbox" id="yrNoAmt"${HIDE?" checked":""}> 图片不显示金额</label></div>`,
+    foot:`<button class="btn ghost" type="button" id="yrClose">关闭</button><button class="btn pri" type="button" id="yrSave">${svgI("save")}存成图片</button>`,focus:"#yrSave",
+    onMount:()=>{ $("#yrClose").onclick=closeSheet; $("#yrSave").onclick=()=>yrSaveImg(D,$("#yrNoAmt").checked); }});
+  if(fxOn()&&(D.net>=1||D.done.length||D.paid.length)) setTimeout(()=>{ if($("#sheetRoot .yrm")) celebrate(); },320); }
+// 存成图片：canvas 画（颜色从深蓝大卡的变量拿），手机用分享、电脑下载；noAmt = 图片里不写任何金额
+function yrCanvas(D,noAmt){ const W=1080, H=1350, c=document.createElement("canvas"); c.width=W; c.height=H; const x=c.getContext("2d");
+  const ref=document.createElement("div"); ref.className="card hero yr-hero"; ref.style.cssText="position:fixed;left:-9999px;top:0;visibility:hidden"; document.body.appendChild(ref);
+  const cs=getComputedStyle(ref), V=k=>cs.getPropertyValue(k).trim(), C={bg:V("--hero-bg"),ink:V("--ink"),ink2:V("--ink2"),mut:V("--muted"),sun:V("--sun"),good:V("--good"),line:V("--line2")}, FB=V("--f-body")||"sans-serif", FN=V("--f-num")||FB; ref.remove();
+  const mask=t=>noAmt?String(t).replace(MONEY_RE,MASK):String(t), P=88;
+  const fit=(t,w)=>{ t=mask(t); if(x.measureText(t).width<=w) return t; while(t.length>1&&x.measureText(t+"…").width>w) t=t.slice(0,-1); return t+"…"; };
+  const T=(t,y,wt,size,col,font,w)=>{ x.font=`${wt} ${size}px ${font}`; x.fillStyle=col; x.fillText(fit(t,w||W-2*P),P,y); };
+  x.fillStyle=C.bg; x.fillRect(0,0,W,H);
+  [[880,128,16,0],[968,214,10,1],[812,236,8,2],[1004,104,7,3],[918,318,12,4],[1012,300,8,5],[760,150,6,6]].forEach(([a,b,r,i])=>{ x.fillStyle=PALETTE[i%PALETTE.length]; x.beginPath(); x.arc(a,b,r,0,Math.PI*2); x.fill(); });
+  T("Brader 财务目标",150,600,34,C.mut,FB); T(`我的 ${D.Y}`,270,800,104,C.ink,FN); T(yrSpan(D),340,400,40,C.ink2,FB);
+  if(D.n&&!noAmt){ T(D.net>=.5?"存下来的钱":"存进去的钱",450,400,38,C.ink2,FB); T(rmRaw(D.net>=.5?D.net:D.ins),590,800,128,C.sun,FN); }
+  else if(D.n){ T("这一年",450,400,38,C.ink2,FB); T(`存钱 ${D.n} 次`,590,800,120,C.sun,FN); }
+  else { T("这一年",450,400,38,C.ink2,FB); T("开始记下我的目标",570,800,84,C.sun,FN); }
+  x.fillStyle=C.line; x.fillRect(P,650,W-2*P,2);
+  const R=yrRows(D,noAmt?null:rmRaw,!noAmt).filter(r=>r.ic!=="receipt").slice(0,4); /* 图片是拿来分享的：取出那行只留在 App 里 */ let y=736;
+  R.forEach(r=>{ x.fillStyle=r.c==="good"?C.good:C.sun; x.beginPath(); x.arc(P+10,y-16,9,0,Math.PI*2); x.fill();
+    x.font=`600 46px ${FB}`; x.fillStyle=C.ink; x.fillText(fit(r.t,W-2*P-40),P+40,y);
+    if(r.d){ x.font=`400 32px ${FB}`; x.fillStyle=C.ink2; x.fillText(fit(r.d,W-2*P-40),P+40,y+50); } y+=r.d?124:92; });
+  x.fillStyle=C.line; x.fillRect(P,H-130,W-2*P,2); T("每个月发薪水，先存钱给未来的自己",H-70,400,32,C.mut,FB);
+  return c; }
+function yrSaveImg(D,noAmt){ let c=null, blob=null; const fn=`我的${D.Y}-Brader.png`;
+  try{ c=yrCanvas(D,noAmt); const u=c.toDataURL("image/png"), s=atob(u.split(",")[1]), b=new Uint8Array(s.length); for(let i=0;i<s.length;i++) b[i]=s.charCodeAt(i); blob=new Blob([b],{type:"image/png"}); }catch(e){}
+  if(!blob){ toast("图片做不出来，请再试一次","err"); return; }
+  const dl=()=>{ const a=document.createElement("a"), url=URL.createObjectURL(blob); a.href=url; a.download=fn; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url),30000); toast(noAmt?"图片已下载（没有金额）":"图片已下载"); };
+  if(canSend()){ let f=null; try{ f=new File([blob],fn,{type:"image/png"}); if(!(navigator.canShare&&navigator.canShare({files:[f]}))) f=null; }catch(e){ f=null; }
+    if(f){ let p; try{ p=navigator.share({files:[f]}); }catch(e){ p=Promise.reject(e); } return Promise.resolve(p).then(()=>toast("图片好了"),e=>{ if(!(e&&e.name==="AbortError")) dl(); }); } }
+  dl(); }
+// 首页小卡（12 月、1 月）：放在最下面，不跟对账卡、下一步抢
+function yrCardHTML(){ const m=new Date().getMonth(), Y=yrOf(); if((m!==11&&m!==0)||String(OB.yrOff||"")===String(Y)||!hasData()) return ""; { const D=yrData(Y); if(D.months<2&&!(D.less>0)) return ""; } // 只还债的人：债有还少也放
+  return `<section class="yrbar" id="yrCard" aria-label="${Y} 年度回顾"><button class="yr-go" type="button" id="yrGo"><span class="yr-ic" aria-hidden="true">${svgI("spark")}</span><span class="yr-t"><b>看看你的 ${Y}</b><small>${m===0?"去年":"今年"}存了多少、完成了什么</small></span>${svgI("next")}</button><button class="kx" type="button" id="yrX" aria-label="不看了">×</button></section>`; }
+function yrToolLi(li){ if(!hasData()) return ""; const m=new Date().getMonth(); return li("tYear","spark",`${yrOf()} 年度回顾`,m===0?"去年存了多少、完成了什么":m===11?"今年存了多少、完成了什么":"今年到现在存了多少"); }
+// 这几个按钮用同一个地方接（不用改别的画面的绑定）
+document.addEventListener("click",e=>{ const b=e.target&&e.target.closest&&e.target.closest("#yrGo,#yrX,#tYear,#kSend"); if(!b) return;
+  if(b.id==="kSend"){ sendBackup(); return; }
+  if(b.id==="yrX"){ obSet("yrOff",String(yrOf())); const c=$("#yrCard"); if(c) c.remove(); toast("收起来了。想看的话，在「工具」里","info"); return; }
+  openYear(); });
+setTimeout(()=>{ if(window.__B) Object.assign(window.__B,{sendBackup,canSend,yrData,yrOf,openYear,yrCanvas,yrRows,fromCode,toCode}); },0);
 
 /* ================= Confetti (Magic UI): milestone bursts, fireworks when a goal is completed ================= */
 const CF={P:[],raf:0};
@@ -4098,9 +4373,13 @@ function coolBurst(x,y){
 }
 document.addEventListener("pointerdown",e=>{ const b=e.target.closest&&e.target.closest(".btn.pri"); if(b) coolBurst(e.clientX,e.clientY); });
 
+// 第 25 轮 S：同一个目标在各处同一个颜色 = 目标图标的颜色（style.css 的 --t-*，跟 .gi[data-t] 一样）。同一种颜色第二个起淡一点，分得出来
+const TCOL_G={debt:"emergency",education:"gadget"}, TCOL_K=["emergency","gadget","travel","car","house","wedding","retire","renovation","other"];
+function tcolOf(id,seen){ const t=id===DROW?"debt":((GOALS.find(g=>g.id===id)||{}).type||"other"), k0=TCOL_G[t]||t, k=TCOL_K.includes(k0)?k0:"other", n=seen?(seen[k]=(seen[k]||0)+1):1;
+  return n<=1?`var(--t-${k})`:`color-mix(in srgb,var(--t-${k}) ${Math.max(40,100-30*(n-1))}%,var(--card))`; }
 /* 现金流卡：照先后顺序，每个目标这个月分到多少、准时还是晚几个月；下面预告存完之后钱转去哪里 */
 function forderHTML(F){ const vis=visOrder(); if(!vis.length) return "";
-  const rows=vis.map((id,i)=>{ const c=PALETTE[i%PALETTE.length], x=F.items.find(y=>y.id===id), dot=`<i style="background:${c}"></i>`;
+  const TC={}, rows=vis.map((id,i)=>{ const c=tcolOf(id,TC), x=F.items.find(y=>y.id===id), dot=`<i style="background:${c}"></i>`;
     if(id===DROW){ if(!x) return ""; const short=x.want0-x.a0>=.5;
       return `<li data-fid="${DROW}"><span class="rk">${i+1}</span><span class="fn">${dot}${icon("💳","debt")} 多还高利息债</span><span class="fa">${rm(x.p0)}${short?`<small> / 要 ${rm(x.want0)}</small>`:""}</span><span class="ft">${x.wait0?'<span class="pill paused">先存满救命的钱，再开始多还</span>':short?'<span class="pill warn">分不够</span>':""}${isFinite(x.fin)?`<span>预计 ${ymLabel(finYM(x.fin))} 还清</span>`:'<span class="pill bad">照现在还不清</span>'}${x.spare0>=1?`<span>（含分完剩下的 ${rm(x.spare0)}）</span>`:""}${x.virt&&x.wait0&&x.vp0>=1?`<span>这 ${rm(x.vp0)} 每月先存进救命的钱（还没建立目标）</span>`:""}</span></li>`; }
     const g=GOALS.find(y=>y.id===id);
@@ -4117,8 +4396,8 @@ function forderHTML(F){ const vis=visOrder(); if(!vis.length) return "";
   return `<ol class="forder" id="fOrder" aria-label="照先后顺序，每个月的钱怎么分">${rows}${left}</ol>${ev?`<ul class="fev" id="fEv" aria-label="存完之后">${ev}</ul>`:""}<p style="margin:8px 0 0"><button class="linkbtn" type="button" id="ovOrd">${vis.length>1?"排先后顺序 ›":"看我的目标 ›"}</button></p>`; }
 /* ================= Animated Beam: money flowing from the surplus into each goal ================= */
 // 这个月每一份钱去哪里：照先后顺序，分到 0 的不画；没有高利息债才有「长期投资」
-function flowParts(F){ const out=[]; visOrder().forEach((id,i)=>{ const x=F.items.find(y=>y.id===id); if(!x||!(x.p0>=.5)) return; out.push({id,n:id===DROW?"多还高利息债":x.g.name,a:x.p0,c:PALETTE[i%PALETTE.length]}); });
-  if(F.DI&&F.DI.virt&&F.DI.wait0&&F.DI.vp0>=.5) out.push({id:"vef",n:"救命的钱（还没建立）",a:F.DI.vp0,c:"#2EC4A6"});
+function flowParts(F){ const out=[]; const TC={}; visOrder().forEach((id,i)=>{ const c=tcolOf(id,TC), x=F.items.find(y=>y.id===id); if(!x||!(x.p0>=.5)) return; out.push({id,n:id===DROW?"多还高利息债":x.g.name,a:x.p0,c}); });
+  if(F.DI&&F.DI.virt&&F.DI.wait0&&F.DI.vp0>=.5) out.push({id:"vef",n:"救命的钱（还没建立）",a:F.DI.vp0,c:"var(--t-emergency)"});
   if(!F.DI&&F.left0>=.5&&isFinite(F.left0)) out.push({id:"inv",n:"长期投资",a:F.left0,c:"#7FE3CF"}); return out; }
 function flowBeamHTML(F){ const surplus=F.sur;
   let items=flowParts(F);
@@ -4286,7 +4565,9 @@ function pzTop(){ const g=VIEW.page==="goal"?GOALS.find(x=>x.id===VIEW.id):null,
 }
 // 这个月这个目标还要存多少（和「这个月要做的事」同一个算法）
 // 对账时选了「补回来」：那个月照原本的计划再加上差的钱（最多到还差的金额）
-function monthNeed(g,s){ if(g.saved>=g.target||s.left<=0) return {need:0,got:0,rest:0}; const got=Math.max(0,monthIn(g)), base=s.budget||needG(g,Math.max(0,g.saved-got),s.r,s.left), c=carryOf(g);
+function monthNeed(g,s){ if(g.saved>=g.target||s.left<=0) return {need:0,got:0,rest:0}; const z=ndGet(g); if(z!=null){ const got=Math.max(0,monthIn(g)); return {need:z,got,rest:Math.max(0,z-got)}; } return monthNeed0(g,s); }
+// 现算（不看这个月记下来的数字）：notePlan 要记新的时候用
+function monthNeed0(g,s){ if(g.saved>=g.target||s.left<=0) return {need:0,got:0,rest:0}; const got=Math.max(0,monthIn(g)), base=s.budget||needG(g,Math.max(0,g.saved-got),s.r,s.left), c=carryOf(g);
   const need=Math.round(c?Math.min(s.budget?s.budget+c.a:Math.max(base,(+c.b||0)+c.a),Math.max(base,g.target-(g.saved-got))):base); return {need,got,rest:Math.max(0,need-got)}; }
 /* ================= 每月对账：发薪日回来一次 =================
    S.mplan = {ym, by:{目标id: 本月计划}, prev:{ym, by}}：每个月的「本月计划」记下来（存资料、打开网页的时候更新）。
@@ -4302,9 +4583,21 @@ const gotIn=(g,ym)=>g.log.filter(l=>l.k!=="set"&&!l.mv&&String(l.d).slice(0,7)==
 const carryOf=g=>plainObj(g.carry)&&g.carry.ym===today().slice(0,7)&&g.carry.a>0?g.carry:null;
 function planNow(){ const by={}; activeSorted().forEach(g=>{ const s=stat(g); if(g.saved>=g.target||isExp(g,s)) return; by[g.id]=mInfo(g).share; }); return by; }
 // 有改到才回传 true（呼叫的人再存）
+/* 第 25 轮 P：S.mplan.nd = {目标id: [这个月要多少, 记号]}：一个月第一次算好就固定，转账清单整个月不会自己变。
+   记号只看这个目标自己的设定和「这个月以前」的余额：改了目标才重算；这个月存钱、取出不算改。 */
+function ndSig(g){ const c=plainObj(g.carry)?[g.carry.ym,g.carry.a,g.carry.b]:0, t=CJ([g.target,g.deadline,g.budget||0,optOf(g),g.type,g.status,g.start,g.startAmt,c,paidSum(g),r2(g.saved-monthIn(g))]);
+  let h=5381; for(let i=0;i<t.length;i++) h=(Math.imul(h,33)^t.charCodeAt(i))>>>0; return h.toString(36); }
+function ndGet(g){ const P=S.mplan; if(!plainObj(P)||P.ym!==today().slice(0,7)||!plainObj(P.nd)) return null; const e=P.nd[g.id]; return Array.isArray(e)&&isFinite(e[0])&&e[1]===ndSig(g)?e[0]:null; }
+// 这个月每个进行中的目标：记号一样就留着旧的，不一样（或还没有）就现算
+function ndNow(old){ const o={}; GOALS.forEach(g=>{ if(g.status!=="active") return; const s=stat(g); if(isExp(g,s)) return; const k=ndSig(g), e=plainObj(old)?old[g.id]:null;
+    o[g.id]=Array.isArray(e)&&isFinite(e[0])&&e[1]===k?[e[0],k]:[monthNeed0(g,s).need,k]; }); return o; }
+// 读进来的资料：认得的留着，坏的拿掉（换了新 id 的跟着换）
+function ndClean(b,ren){ if(!plainObj(b)) return null; const o={}; Object.keys(b).forEach(k=>{ const e=b[k], n=Array.isArray(e)&&e.length===2?numIn(e[0]):NaN;
+    if(k!=="__proto__"&&IDRE.test(k)&&isFinite(n)&&n>=0&&n<=DATA_MAX&&typeof e[1]==="string"&&/^[0-9a-z]{1,8}$/.test(e[1])) o[(ren&&ren[k])||k]=[n,e[1]]; }); return Object.keys(o).length?o:null; }
 function notePlan(){ if(!GOALS.length&&!S.mplan) return false; const ym=today().slice(0,7), P=plainObj(S.mplan)&&YMRE.test(S.mplan.ym)&&plainObj(S.mplan.by)?S.mplan:null;
   if(P&&P.ym>ym) return false; // 时钟往回调了：不动
   const cur=!!P&&P.ym===ym, nx={ym,by:Object.assign({},cur?P.by:{},planNow())}, prev=cur?P.prev:P?{ym:P.ym,by:P.by}:null; if(plainObj(prev)) nx.prev=prev;
+  { const nd=ndNow(cur?P.nd:null); if(Object.keys(nd).length) nx.nd=nd; } // 第 25 轮：这个月每个目标要多少，记下来
   if(P&&canon(nx)===canon(P)) return false; S.mplan=nx; return true; }
 let CKEDIT=null; // 正在「改金额」的那一行（只在画面上）
 function checkDue(){ const P=S.mplan, cur=today().slice(0,7); if(!plainObj(P)||P.ym!==cur||!plainObj(P.prev)||P.prev.ym!==ymPrev(cur)||!plainObj(P.prev.by)) return null;
@@ -4321,7 +4614,9 @@ const ckLater=x=>ymPlus(x.g.deadline,Math.max(1,Math.ceil((x.plan-x.got)/Math.ma
 // 补回来的钱这个月真的分得到多少：照先后顺序，前面的目标先拿，排后面的未必多拿得到（只算，不改资料）
 function ckRoom(g,a,b,ym){ const keep=g.carry; try{ g.carry={ym,a,b}; const m=mInfo(g); return {share:m.share,full:m.share>=m.want-.5}; } finally{ if(keep===undefined) delete g.carry; else g.carry=keep; } }
 // 「存了吗」每一行的按钮：小字「改金额」「没存」+ 右边一个主按钮「存了 ✓」（k = ck 这个月 / bk 好几个月）
-const ckBtns=k=>`<span class="dbtns"><span class="ck-sub"><button class="btn ck-tx" type="button" data-${k}e="1">改金额</button><button class="btn ck-tx" type="button" data-${k}n="1">没存</button></span><button class="btn ck-ok" type="button" data-${k}o="1">存了 ✓</button></span>`;
+// 第 25 轮：x = 对账那一行；已经记了一部分（还不够计划）的话，按钮写清楚金额
+const ckPart=x=>!!x&&x.got>=.5&&x.got<x.plan-.5;
+const ckBtns=(k,x)=>ckPart(x)?`<span class="dbtns"><span class="ck-sub"><button class="btn ck-tx" type="button" data-${k}e="1">改金额</button><button class="btn ck-tx" type="button" data-${k}n="1">只存了 ${rm(x.got)}</button></span><button class="btn ck-ok" type="button" data-${k}o="1" aria-label="存了 ${rm(x.plan)}，会补记 ${rm(x.plan-x.got)}">存了 ${rm(x.plan)} ✓</button></span>`:`<span class="dbtns"><span class="ck-sub"><button class="btn ck-tx" type="button" data-${k}e="1">改金额</button><button class="btn ck-tx" type="button" data-${k}n="1">没存</button></span><button class="btn ck-ok" type="button" data-${k}o="1">存了 ✓</button></span>`;
 function checkHTML(){ const K=backDue(); if(K) return backHTML(K); const D=checkDue(); if(!D) return balCardHTML(); const {ym,rows}=D, P=rows.reduce((a,x)=>a+x.plan,0), Gt=rows.reduce((a,x)=>a+Math.max(0,x.got),0), cur=today().slice(0,7), all=rows.every(x=>ckDone(x.st));
   const row=x=>{ const g=x.g, nm=`<b>${esc(g.name)}</b>`, sh=Math.max(0,x.plan-x.got), id=esc(g.id);
     if(CKEDIT&&CKEDIT.ym===ym&&CKEDIT.id===g.id) return `<div class="td-row ck-row" data-ck="${id}"><span class="td-ic" aria-hidden="true">${icon(g)}</span><div class="td-main">${nm}<span class="d">计划 ${rm(x.plan)}。${monLabel(ym)}其实存了多少？</span>
@@ -4331,9 +4626,9 @@ function checkHTML(){ const K=backDue(); if(K) return backHTML(K); const D=check
     if(x.st==="short"){ const R=ckRoom(g,Math.round(sh),x.plan,cur);
     return `<div class="td-row td-warn ck-row" data-ck="${id}"><span class="td-ic" aria-hidden="true">${icon(g)}</span><div class="td-main">${nm}<span class="d">计划 ${rm(x.plan)} · 存了 ${rm(Math.max(0,x.got))}，差 ${rm(sh)}。怎么办？</span>
       <div class="ck-ch"><button class="btn ghost sm" type="button" data-ckc="carry">补回来：${monLabel(cur)}多存 ${rm(sh)}${R.full?"":`（钱先分给排前面的目标，${monLabel(cur)}它只分得到 ${rm(R.share)}，补不完的会分到之后几个月）`}</button><button class="btn ghost sm" type="button" data-ckc="later">期限往后延到 ${ymLabel(ckLater(x))}</button><button class="btn ghost sm" type="button" data-ckc="skip">这个月跳过</button></div></div></div>`; }
-    return `<div class="td-row ck-row ck1" data-ck="${id}"><span class="td-ic" aria-hidden="true">${icon(g)}</span><div class="td-main">${nm}<span class="d"><span class="nw">计划 ${rm(x.plan)}</span><span class="ck-sep"> · </span><span class="nw">记了 ${rm(Math.max(0,x.got))}</span></span></div>${ckBtns("ck")}</div>`; };
-  const foot=all?`<div class="ck-foot" id="ckFoot"><b>${monLabel(ym)}对完了 ✓</b>${needBackup()?`<span class="d">顺手备份一下：换手机或资料不见时，可以一键恢复。</span><span class="dbtns"><button class="btn pri sm" type="button" id="ckBak">下载备份</button><button class="btn ghost sm" type="button" id="ckFin">好了</button></span>`:`<span class="dbtns"><button class="btn pri sm" type="button" id="ckFin">好了</button></span>`}</div>`:"";
-  return `<section class="card todo ck" id="ckCard" aria-labelledby="ckH"><div class="chead"><div><h2 id="ckH">${monLabel(ym)}存了吗？</h2><p class="sub">计划 ${rm(P)}，你记了 ${rm(Gt)}。${all?"每个目标都对好了。":"每个目标对一下，下个月才算得准。"}${payDay()?` 发薪日：${payTxt(payDay())}。`:""}</p></div>${all?"":`<button class="kx" type="button" id="ckOff" aria-label="这个月先不对">×</button>`}</div>${rows.map(row).join("")}${all?balRowsHTML():""}${foot}</section>`; }
+    return `<div class="td-row ck-row ck1" data-ck="${id}"><span class="td-ic" aria-hidden="true">${icon(g)}</span><div class="td-main">${nm}<span class="d"><span class="nw">计划 ${rm(x.plan)}</span><span class="ck-sep${ckPart(x)?" ck-gp":""}"> · </span><span class="nw${ckPart(x)?" ck-gp":""}">记了 ${rm(Math.max(0,x.got))}</span>${ckPart(x)?`<span class="ck-sep ck-gp"> · </span><span class="nw ck-gp">差 ${rm(sh)}</span>`:""}</span></div>${ckBtns("ck",x)}</div>`; };
+  const foot=all?`<div class="ck-foot" id="ckFoot"><b>${monLabel(ym)}对完了 ✓</b>${needBackup()?`<span class="dbtns"><button class="btn ghost sm" type="button" id="ckBak">下载备份</button><button class="btn pri sm" type="button" id="ckFin">好了</button></span>`:`<span class="dbtns"><button class="btn pri sm" type="button" id="ckFin">好了</button></span>`}</div>`:"";
+  return `<section class="card todo ck" id="ckCard" aria-labelledby="ckH"><div class="chead"><div><h2 id="ckH">${monLabel(ym)}存了吗？</h2><p class="sub">计划 ${rm(P)}，你记了 ${rm(Gt)}。${all?"每个目标都对好了。":"每个目标对一下，下个月才算得准。"}${payDay()?` 发薪日：${payTxt(payDay())}。`:""}</p></div>${all?"":`<button class="kx" type="button" id="ckOff" aria-label="这个月先不对">×</button>`}</div>${rows.map(row).join("")}${foot}</section>`; }
 function ckSet(ym,id,st){ if(!plainObj(S.checks)) S.checks={}; const C=plainObj(S.checks[ym])?S.checks[ym]:(S.checks[ym]={}); C.d=today(); if(!plainObj(C.r)) C.r={}; if(id) C.r[id]=st;
   const ks=Object.keys(S.checks).sort(); while(ks.length>24) delete S.checks[ks.shift()]; return C; } // 只留最近两年
 // 记在那个月的最后一天（不早过目标开始的日期）；那天以后有「更新总额」的话，那一笔已经算进去了，就不另外记
@@ -4346,8 +4641,10 @@ function bindCheck(){ const card=$("#ckCard"); if(!card) return;
   const rowOf=el=>{ const id=el.closest("[data-ck]").dataset.ck; return D.rows.find(x=>x.g.id===id); };
   const act=(fn,msg)=>{ const snap=undoSnap(), view={page:VIEW.page,id:VIEW.id}; const m=fn(); save(); render(); offerUndo(m||msg,snap,view); };
   card.querySelectorAll("[data-cko]").forEach(b=>b.onclick=()=>{ const x=rowOf(b), g=x.g, need=Math.max(0,x.plan-x.got);
-    act(()=>{ const r=ckDeposit(g,ym,need,"对账补记"); ckSet(ym,g.id,"ok"); return r?`记了 ${rm(need)} 到「${g.name}」（${monLabel(ym)}）`:`「${g.name}」${monLabel(ym)}照计划存了`; }); });
-  card.querySelectorAll("[data-ckn]").forEach(b=>b.onclick=()=>{ const x=rowOf(b), g=x.g; act(()=>{ ckSet(ym,g.id,"skip"); return `「${g.name}」${monLabel(ym)}没存，之后每月会多一点`; }); });
+    act(()=>{ const r=ckDeposit(g,ym,need,"对账补记"); ckSet(ym,g.id,"ok"); return r?(ckPart(x)?`补记了 ${rm(need)} 到「${g.name}」（${monLabel(ym)}），一共 ${rm(x.plan)}`:`记了 ${rm(need)} 到「${g.name}」（${monLabel(ym)}）`):`「${g.name}」${monLabel(ym)}照计划存了`; }); });
+  card.querySelectorAll("[data-ckn]").forEach(b=>b.onclick=()=>{ const x=rowOf(b), g=x.g;
+    if(ckPart(x)){ act(()=>{ ckSet(ym,g.id,"short"); return `「${g.name}」${monLabel(ym)}存了 ${rm(x.got)}，差 ${rm(x.plan-x.got)}`; }); return; } // 只存了一部分：跟「改金额」一样，问差的钱怎么办
+    act(()=>{ ckSet(ym,g.id,"skip"); return `「${g.name}」${monLabel(ym)}没存，之后每月会多一点`; }); });
   card.querySelectorAll("[data-cke]").forEach(b=>b.onclick=()=>{ const x=rowOf(b); CKEDIT={ym,id:x.g.id}; render(); const i=$("#ckAmt"); if(i){ i.focus(); i.select(); } });
   const ed=$("#ckAmt");
   if(ed){ const x=D.rows.find(y=>y.g.id===CKEDIT.id), ok=()=>{ const v=readNum("#ckAmt",{required:true,min:0,label:"金额"}); if(v.err){ $("#ckErr").textContent=v.err; ed.focus(); return; }
@@ -4360,9 +4657,10 @@ function bindCheck(){ const card=$("#ckCard"); if(!card) return;
       if(k==="carry"){ g.carry={ym:cur,a:sh,b:x.plan}; return `${monLabel(cur)}「${g.name}」多存 ${rm(sh)}，补回来`; }
       if(k==="later"){ const to=ckLater(x); g.deadline=to; return `「${g.name}」期限改到 ${ymLabel(to)}，每月照旧`; }
       return `「${g.name}」${monLabel(ym)}跳过了，之后每月会多一点`; }); });
-  const fin=()=>{ const C=ckSet(ym,null); C.done=1; balFin(); };
+  const fin=()=>{ const C=ckSet(ym,null); C.done=1; balHoldSet(); }; // 第 25 轮 R：对完账今天先不问余额（下次打开小横条会问）
   if($("#ckFin")) $("#ckFin").onclick=()=>{ fin(); save(); render(); toast(`${monLabel(ym)}对完了，下个月见`); };
   if($("#ckBak")) $("#ckBak").onclick=()=>{ fin(); save(); downloadBackup(); };
+  if($("#ckSend")) $("#ckSend").onclick=()=>sendBackup(fin);
   if($("#ckOff")) $("#ckOff").onclick=()=>{ const snap=undoSnap(), view={page:VIEW.page,id:VIEW.id}; ckSet(ym,null).off=1; BALHOLD=today(); save(); render(); offerUndo(`${monLabel(ym)}先不对了`,snap,view); };
 }
 
@@ -4390,8 +4688,8 @@ function backHTML(K){ const {ms,last,rows}=K, all=rows.every(x=>ckDone(x.st)), s
       return `<div class="td-row td-ok ck-row" data-ck="${id}"><span class="td-ic" aria-hidden="true">${svgI("check")}</span><div class="td-main">${nm}<span class="d">${t}</span></div></div>`; }
     const eq=n>1&&x.L.every(y=>Math.abs(y.a-x.L[0].a)<.5), got=r2(ms.reduce((a,m)=>a+Math.max(0,gotIn(g,m)),0));
     return `<div class="td-row ck-row ck1" data-ck="${id}"><span class="td-ic" aria-hidden="true">${icon(g)}</span><div class="td-main">${nm}<span class="d"><span class="ck-p">${x.auto?"自动转":"计划"} <span class="nw">${eq?rm(x.L[0].a):rm(x.amt)}</span>${eq?` <span class="nw">× ${n} 个月</span>`:""}</span><span class="ck-sep"> · </span><span class="nw">记了 ${rm(got)}</span>${x.amt>=g.target-g.saved-.5?`<span class="ck-sep"> · </span><span class="nw">刚好存满</span>`:""}</span></div>${ckBtns("bk")}</div>`; };
-  const foot=all?`<div class="ck-foot" id="ckFoot"><b>${span}补好了 ✓</b>${needBackup()?`<span class="d">顺手备份一下：换手机或资料不见时，可以一键恢复。</span><span class="dbtns"><button class="btn pri sm" type="button" id="bkBak">下载备份</button><button class="btn ghost sm" type="button" id="bkFin">好了</button></span>`:`<span class="dbtns"><button class="btn pri sm" type="button" id="bkFin">好了</button></span>`}</div>`:"";
-  return `<section class="card todo ck" id="ckCard" aria-labelledby="ckH"><div class="chead"><div><h2 id="ckH">${span}存了吗？</h2><p class="sub">${all?"每个目标都对好了。":`有 ${ms.length} 个月没记。存了的按「存了 ✓」，一次记好，进度才会准。`}</p></div>${all?"":`<button class="kx" type="button" id="bkOff" aria-label="先不记">×</button>`}</div>${rows.map(row).join("")}${all?balRowsHTML():""}${foot}</section>`; }
+  const foot=all?`<div class="ck-foot" id="ckFoot"><b>${span}补好了 ✓</b>${needBackup()?`<span class="dbtns"><button class="btn ghost sm" type="button" id="bkBak">下载备份</button><button class="btn pri sm" type="button" id="bkFin">好了</button></span>`:`<span class="dbtns"><button class="btn pri sm" type="button" id="bkFin">好了</button></span>`}</div>`:"";
+  return `<section class="card todo ck" id="ckCard" aria-labelledby="ckH"><div class="chead"><div><h2 id="ckH">${span}存了吗？</h2><p class="sub">${all?"每个目标都对好了。":`有 ${ms.length} 个月没记。存了的按「存了 ✓」，一次记好，进度才会准。`}</p></div>${all?"":`<button class="kx" type="button" id="bkOff" aria-label="先不记">×</button>`}</div>${rows.map(row).join("")}${foot}</section>`; }
 function bindBack(card,K){ const {ms,last,rows}=K, span=rangeTxt(ms[0],last), rowOf=el=>rows.find(x=>x.g.id===el.closest("[data-ck]").dataset.ck);
   const act=fn=>{ const snap=undoSnap(), view={page:VIEW.page,id:VIEW.id}, m=fn(); BKEDIT=null; save(); render(); offerUndo(m,snap,view); };
   const put=(g,L)=>{ L.forEach(x=>ckDeposit(g,x.ym,x.a,"补记")); ms.forEach(m=>ckSet(m,g.id,"ok")); };
@@ -4405,9 +4703,10 @@ function bindBack(card,K){ const {ms,last,rows}=K, span=rangeTxt(ms[0],last), ro
       act(()=>{ if(!(v.v>0)){ ms.forEach(m=>ckSet(m,x.g.id,"skip")); return `「${x.g.name}」${span}没有存，之后每月会多一点`; } put(x.g,L); return L.length?`记好了：「${x.g.name}」${rm(r2(L.reduce((a,y)=>a+y.a,0)))}`:`「${x.g.name}」不用再记了`; }); };
     ed.addEventListener("input",out); $("#bkN").onchange=out; out(); $("#bkSave").onclick=ok; $("#bkCancel").onclick=()=>{ BKEDIT=null; render(); };
     ed.addEventListener("keydown",e=>{ if(e.key==="Enter"&&!e.isComposing){ e.preventDefault(); ok(); } else if(e.key==="Escape"){ e.preventDefault(); BKEDIT=null; render(); } }); }
-  const fin=()=>{ ms.forEach(m=>{ ckSet(m,null).done=1; }); balFin(); };
+  const fin=()=>{ ms.forEach(m=>{ ckSet(m,null).done=1; }); balHoldSet(); };
   if($("#bkFin")) $("#bkFin").onclick=()=>{ fin(); save(); render(); toast("记好了，下个月见"); };
   if($("#bkBak")) $("#bkBak").onclick=()=>{ fin(); save(); downloadBackup(); };
+  if($("#bkSend")) $("#bkSend").onclick=()=>sendBackup(fin);
   if($("#bkOff")) $("#bkOff").onclick=()=>{ const snap=undoSnap(), view={page:VIEW.page,id:VIEW.id}; BKEDIT=null; ckSet(last,null).off=1; BALHOLD=today(); save(); render(); offerUndo("先不记了",snap,view); }; }
 
 /* ---- 每 3 个月对一次余额：户口里现在有多少？多出来的就是钱帮你赚的 ----
@@ -4424,15 +4723,19 @@ function balRowsHTML(only){ const P=balRows(), D=Object.keys(BALDONE).map(id=>GO
     +D.map(g=>`<div class="td-row td-ok ck-row" data-bal="${esc(g.id)}"><span class="td-ic" aria-hidden="true">${svgI("check")}</span><div class="td-main"><b>${esc(g.name)}</b><span class="d">${balNote(BALDONE[g.id])}</span></div></div>`).join("")
     +P.slice(0,isPh()?2:3).map(g=>`<div class="td-row ck-row" data-bal="${esc(g.id)}"><span class="td-ic" aria-hidden="true">${icon(g)}</span><div class="td-main"><b>${esc(g.name)}</b><span class="d">网站记的是 ${rm(inAcct(g))} · 上次对余额：${dLabel(balRef(g))}</span></div><span class="dbtns"><button class="btn ghost sm" type="button" data-balf="1">填余额</button><button class="btn ghost sm" type="button" data-bals="1">一样 ✓</button></span></div>`).join("")+(P.length>(isPh()?2:3)?`<p class="sub ckmore">还有 ${P.length-(isPh()?2:3)} 个，对好上面的就会出来。</p>`:""); }
 let BALHOLD=""; // 今天按了「先不对账」：这次打开先不问余额
-function balCardHTML(){ if(BALHOLD===today()) return ""; const P=balRows(), n=P.length; if(!n) return "";
-  return `<section class="balbar" id="ckCard" aria-label="对余额"><button class="bb-go" type="button" id="balBarGo"><span class="bb-ic" aria-hidden="true">${svgI("clock")}</span><span class="bb-t"><b id="ckH">${n>1?`${n} 个目标该对余额了`:`「${esc(nmS(P[0].name,10))}」该对余额了`}</b><span class="bb-sep"> · </span><span class="d">看看银行里的钱跟记录一样不一样，每 3 个月一次</span></span><span class="bb-go-i" aria-hidden="true">${svgI("next")}</span></button><button class="kx" type="button" id="blOff" aria-label="这个月先不对余额">×</button></section>`; }
+// 对完账：今天都先不问余额（同一天重新打开也不问），记在 brader-ob，不是资料
+function balHoldSet(){ BALHOLD=today(); try{ obSet("balHold",BALHOLD); }catch(e){} }
+function balHeld(){ if(BALHOLD===today()) return true; try{ return JSON.parse(localStorage.getItem("brader-ob")||"{}").balHold===today(); }catch(e){ return false; } }
+function balCardHTML(){ if(balHeld()) return ""; const P=balRows(), n=P.length; if(!n) return "";
+  return `<section class="balbar" id="ckCard" aria-label="对余额"><button class="bb-go" type="button" id="balBarGo"><span class="bb-ic" aria-hidden="true">${svgI("clock")}</span><span class="bb-t"><b id="ckH">${n>1?`${n} 个目标该对余额了`:`「${esc(nmS(P[0].name,10))}」该对余额了`}</b><span class="bb-sep"> · </span><span class="d">银行里的钱对不对？每 3 个月一次</span></span><span class="bb-go-i" aria-hidden="true">${svgI("next")}</span></button><button class="kx" type="button" id="blOff" aria-label="这个月先不对余额">×</button></section>`; }
 // 第 12 轮：首页大卡下面最多一条提醒（手机第一屏要看得到目标清单）
 // 「存了吗」卡是这个月要先做的事：有它就只放它；对余额 + 下一步同时有：合成一行「有 2 件事要处理」，按一下才打开
 let HTODO=false; // 这次打开有没有点开（× 或撤销以后照旧）
 function nsHTML(ns,PH){ if(!ns) return "";
   return PH?`<button class="next ${ns.tone} pz-next" type="button" id="nsBtn"><span class="t"><span class="ic">${svgI(ns.ic)}</span><span><b>下一步：${ns.t}</b></span></span>${svgI("next")}</button>`
     :`<div class="next ${ns.tone} mt"><div class="t"><span class="ic">${svgI(ns.ic)}</span><div><b>下一步：${ns.t}</b><span>${ns.d}</span></div></div><button class="btn ghost sm" type="button" id="nsBtn">${ns.b}</button></div>`; }
-function homeTodoHTML(ns,PH){ const ck=checkHTML(), bar=ck.startsWith('<section class="balbar"');
+function homeTodoHTML(ns,PH){ const ia=incAskHTML(); return ia||homeTodo0(ns,PH); } // 首页大卡下面最多一条提醒：先问收入（按一下就答完），对余额、下一步之后再出来
+function homeTodo0(ns,PH){ const ck=checkHTML(), bar=ck.startsWith('<section class="balbar"');
   if(ck&&!bar) return ck;
   if(!ck||!ns) return ck+nsHTML(ns,PH);
   return `<section class="htodo ${ns.tone}${HTODO?" open":""}" id="hTodo" aria-label="要处理的事"><button class="ht-go" type="button" id="htGo" aria-expanded="${HTODO}" aria-controls="htBody"><span class="ht-n" aria-hidden="true">2</span><span class="ht-t"><b>有 2 件事要处理</b><span class="ht-sep"> · </span><span class="d">对余额、${ns.t}</span></span><span class="ht-chev" aria-hidden="true">${svgI("next")}</span></button><div class="ht-body" id="htBody"${HTODO?"":" hidden"}>${ck}${nsHTML(ns,PH)}</div></section>`; }
@@ -4520,23 +4823,30 @@ function heroFocus(c){ const {act,stats}=c; let F;
         s:done?(nLate?`<span class="wn">不过${FV.items.some(x=>lateOf(x)>=1&&!ownLow(x))?"每月剩的钱不够分，":""}${nLate} 个目标会晚。</span>`:`这个月存进 ${rows.length} 个目标，下个月发薪水再存。`):"",
         b:!done?(todo.length>1?`先存「${esc(nmS(todo[0].g.name,8))}」`:"存钱"):nLate?"看怎么调到全部准时":"看目标",f:!done?openSave:nLate?openTune:()=>go("goals")}; } }
   else if(act.length) F={l:"所有目标",big:"金额都够了",s:"去目标页面按「标记完成」，收下奖杯。",b:"看目标",f:()=>go("goals"),txt:1};
-  else F={l:"现在",big:"没有进行中的目标",s:"写一句你想完成的事，马上算给你看。",b:"新目标",f:()=>openAdd(""),txt:1};
+  else if(GOALS.some(g=>g.status==="done")){ const D=GOALS.filter(g=>g.status==="done"), tot=r2(D.reduce((a,g)=>a+Math.max(0,g.saved),0)); // 第 25 轮 R：全部完成 = 庆祝卡
+    F={l:"全部完成了 🎉",big:`完成 ${D.length} 个目标`,s:`一共存了 <b>${rm(tot)}</b>。下一个想完成什么？`,b:"定下一个目标",f:()=>openAdd(""),txt:1,alldone:D.length}; }
+  else F={l:"现在",big:"没有进行中的目标",s:"暂停的目标在「目标 → 暂停」。写一句你想完成的事，马上算给你看。",b:"新目标",f:()=>openAdd(""),txt:1};
   if(live.length||liveDebts().length) F.pay=payLine();
   // 发薪日那天：倒数那句换成「今天发薪」小牌子；上个月还没对完：先对、再存（两步），主按钮先带去对
   { const pd=F.pay?payDay():""; if(pd){ const {n,d}=payIn(pd); if(n===0){ F.pay=""; F.payDay=`${d.getMonth()+1}月${d.getDate()}日`;
       const D=F.ring&&!backDue()?checkDue():null;
       if(D){ const left=D.rows.filter(x=>!ckDone(x.st)).length; F.steps={a:monLabel(D.ym),b:monLabel(today().slice(0,7)),on:left?1:2};
         if(left){ F.b=`先对 ${monLabel(D.ym)}的账（还有 ${left} 个）`; F.f=toCheck; F.calm=false; } } } } }
+  if(F.payDay&&F.rows&&!F.done&&!F.s&&!(F.steps&&F.steps.on===1)) F.s=PAYLIST; // 第 25 轮：发薪日 = 照清单转账（先对账的时候不说）
   return F; }
 // 按了「先对 11 月的账」：卷到「存了吗」卡，卡闪一下，第一个「存了 ✓」拿到焦点
 function toCheck(){ const c=$("#ckCard"); if(!c) return; c.scrollIntoView({block:"center",behavior:REDUCE.matches?"auto":"smooth"});
   c.classList.remove("ckflash"); void c.offsetWidth; c.classList.add("ckflash"); setTimeout(()=>c.classList.remove("ckflash"),1300);
   const b=c.querySelector("[data-cko]"); if(b) setTimeout(()=>{ if(b.isConnected) b.focus({preventScroll:true}); },REDUCE.matches?0:420); }
+// 第 25 轮：转账清单每一行转去哪里。第 25 轮 R：只写用户自己写下的户口；没写就不写（建议的种类在目标页「钱放哪里」）
+const PAYLIST="照下面这张清单转账，转好了按一下就记下来。";
+const mtoOf=g=>acctOf(g);
 const heroBadge=F=>F.payDay?`<span class="pz-pay pz-payday">${svgI("cal")}<span>今天发薪 · ${F.payDay}</span></span>`:"";
 const heroSteps=F=>F.steps?`<div class="msteps" role="list" aria-label="今天两步"><span role="listitem" class="mst${F.steps.on===1?" on":" ok"}"><i aria-hidden="true">${F.steps.on===1?"1":"✓"}</i>对 ${F.steps.a}</span><span class="msep" aria-hidden="true"></span><span role="listitem" class="mst${F.steps.on===2?" on":""}"><i aria-hidden="true">2</i>存 ${F.steps.b}</span></div>`:"";
 // 首页大卡的零件（手机、电脑同一套）：环（这个月 / 总进度）、打勾清单、下面一行（发薪、每月盈余）
 const MTICK=`<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6.5 12.5l3.6 3.6L17.5 8.5"/></svg>`;
 function heroRing(F,c,ph){ const R=F.ring, cl="ring"+(ph?" pz-hr pz-fly":"");
+  if(F.alldone) return `<div class="${cl} mring mdone mall">${gauge(1,"ov-all")}<div class="ring-c"><span class="mchk">${MTICK}</span><span>${F.alldone} 个完成</span></div></div>`;
   if(!R) return `<div class="${cl}">${ph?rippleHTML:""}${gauge(c.pctAll,"ov-ring")}<div class="ring-c"><b>${tk("ov-pct",Math.floor(c.pctAll*100+1e-9),"pct")}</b><span>总进度</span></div></div>`;
   if(!R.done&&F.rows&&F.rows.length) return segRing(F,cl,ph);
   const pc=R.done?100:Math.min(99,Math.floor(R.p*100+1e-9));
@@ -4554,23 +4864,58 @@ function segRing(F,cl,ph){ const L=F.rows, nx=saveTarget(), ym=today().slice(0,7
   let at=0; const arcs=G.map(x=>{ const len=Math.max(minL,avail*x.share/tot), rot=(-90+(at+gap/2)/C*360).toFixed(2), st=x.ok?"ok":x.nx?"nx":""; at+=len+gap;
     const one=(c,l)=>`<circle class="sg${c}" cx="50" cy="50" r="45" data-id="${esc(x.id)}" stroke-dasharray="${l.toFixed(2)} ${C.toFixed(2)}" transform="rotate(${rot} 50 50)"/>`;
     const part=!x.ok&&x.got>=.5?one(" ok part"+(x.grow?" pop":""),len*x.got/x.share):"";
-    return one((st?" "+st:"")+(x.pop?" pop":""),len)+part; }).join("");
+    const dots=st==="nx"&&len>2?`<circle class="sg nxd" cx="50" cy="50" r="45" stroke-dasharray="${Array.from({length:Math.max(1,Math.floor((len-1)/3.2))},()=>"0.01 3.2").join(" ")} ${C.toFixed(2)}" transform="rotate(${(+rot+0.5/C*360).toFixed(2)} 50 50)"/>`:"";
+    return one((st?" "+st:"")+(x.pop?" pop":""),len)+part+dots; }).join("");
   const done=L.filter(x=>x.m.rest<1).length;
   return `<div class="${cl} mring mseg${pop.size?" mbump":""}"><svg viewBox="0 0 100 100" data-seg="${n}" data-to="${F.ring.p}" aria-hidden="true" focusable="false">${arcs}</svg><div class="ring-c"><b>${done}<span class="msl">/${L.length}</span></b><span class="vh">份存好了</span></div></div>`; }
 // 清单最多 4 行（先留还没存好的），多的写「还有 N 个 ›」；每行按一下 = 存钱到那个目标
 function heroRows(F){ const L=F.rows; if(!L||!L.length) return ""; const nx=saveTarget(), MAX=4; let show=L;
   if(L.length>MAX){ const keep=new Set(L.filter(x=>x.m.rest>0).slice(0,MAX).map(x=>x.g.id)); L.forEach(x=>{ if(keep.size<MAX) keep.add(x.g.id); }); show=L.filter(x=>keep.has(x.g.id)); }
   return `<div class="mlist">${show.map(({g,m})=>{ const ok=m.rest<1, cur=!ok&&!!nx&&nx.id===g.id;
-    return `<button class="mrow${ok?" ok":""}${cur?" nx":""}${HPOP.has(g.id)?" mhop":""}" type="button" data-mq="${esc(g.id)}" aria-label="${esc(g.name)}：${ok?"这个月的存好了":"这个月还要存 "+rm(m.rest)}。按一下存钱"><span class="mck" aria-hidden="true">${ok?MTICK:""}</span><span class="gic" data-t="${esc(g.type)}" aria-hidden="true">${icon(g)}</span><span class="mnm">${esc(g.name)}</span><span class="mam">${ok?"存好了 ✓":rmH(m.rest)}</span></button>`; }).join("")}${L.length>show.length?`<button class="mrow mmore" type="button" data-mmore>还有 ${L.length-show.length} 个 ›</button>`:""}</div>`; }
+    return `<button class="mrow${ok||!mtoOf(g)?"":" mt2"}${ok?" ok":""}${cur?" nx":""}${HPOP.has(g.id)?" mhop":""}" type="button" data-mq="${esc(g.id)}" aria-label="${esc(g.name)}：${ok?"这个月的存好了":"这个月还要存 "+rm(m.rest)+(mtoOf(g)?"，转去 "+esc(mtoOf(g)):"")}。按一下存钱"><span class="mck" aria-hidden="true">${ok?MTICK:""}</span><span class="gic" data-t="${esc(g.type)}" aria-hidden="true">${icon(g)}</span><span class="mnm" title="${esc(g.name)}">${esc(g.name)}</span><span class="mam">${ok?"存好了 ✓":rmH(m.rest)}</span>${ok||!mtoOf(g)?"":`<small class="mto" title="${esc(mtoOf(g))}">→ ${esc(mtoOf(g))}</small>`}</button>`; }).join("")}${L.length>show.length?`<button class="mrow mmore" type="button" data-mmore>还有 ${L.length-show.length} 个 ›</button>`:""}</div>`; }
 const heroGap=(F,c)=>!F.ring&&c&&c.target-c.saved>=1&&c.pctAll<.005?`<span class="pz-s hgap">目标一共还差 <b>${rm(c.target-c.saved)}</b></span>`:""; // 第 23 轮
-const heroFoot=(F,c)=>{ const t=payHTML(F)+heroFlowHTML(c); return t?`<div class="mhfoot">${t}</div>`:""; };
+const heroFoot=(F,c)=>{ const t=payHTML(F)+heroFlowHTML(c,F)+stkHTML(); return t?`<div class="mhfoot">${t}</div>`:""; };
+/* 第 25 轮：连续几个月照计划存钱。每个月是三种之一：
+   1 照计划：那个月对完账（S.checks[ym].done），没有一个目标是「没存 / 补回来 / 延期 / 少存」；
+            或者是上个月、还在等对账，可是每个目标都已经存够那个月的计划（跟对账卡自动打勾同一个算法）；
+            或者是这个月，分到钱的目标都存好了（跟首页大卡「这个月都存好了」同一个数字）
+   0 没照计划：对账记了「没存、补回来、延期、少存」→ 从下一个照计划的月份重新算（不显示负面字、不扣东西）
+   null 算不准：还没开始用（第一个目标开始以前）、那个月没有计划、这个月还没存完、上个月还没对完、按了「先不对」、没有纪录 → 不加也不断；
+            可是有目标的月份连续 3 个月都没有纪录（很久没打开），就当作重新开始，免得把很久以前的也连起来 */
+const STK_MISS=["short","carry","later","skip"], STK_AT=[3,6,12];
+function stkMonth(ym){ const cur=today().slice(0,7), C=plainObj(S.checks)&&plainObj(S.checks[ym])?S.checks[ym]:null, r=C&&plainObj(C.r)?C.r:{};
+  if(Object.keys(r).some(id=>STK_MISS.includes(r[id]))) return 0;
+  if(C&&C.done) return 1;
+  if(ym===cur){ const L=activeSorted().filter(g=>g.saved<g.target).map(g=>mInfo(g)).filter(m=>m.share>=1); return L.length&&L.every(m=>m.rest<1)?1:null; }
+  const P=S.mplan; if(!(plainObj(P)&&plainObj(P.prev)&&P.prev.ym===ym&&plainObj(P.prev.by))) return null;
+  const rows=Object.keys(P.prev.by).map(id=>{ const g=GOALS.find(x=>x.id===id), plan=Math.round(+P.prev.by[id]||0); if(!g||!(plan>=1)||g.status==="paused") return null;
+    return r[id]==="ok"||g.status==="done"||g.saved>=g.target||gotIn(g,ym)>=plan-.5; }).filter(x=>x!==null);
+  return rows.length&&rows.every(Boolean)?1:null; }
+const stkHad=ym=>GOALS.some(g=>String(g.start).slice(0,7)<=ym&&(g.status==="active"||String((g.status==="done"?g.doneAt:g.pausedAt)||"").slice(0,7)>ym));
+function streakOf(){ const cur=today().slice(0,7), P=S.mplan, wait=plainObj(P)&&plainObj(P.prev)?P.prev.ym:"";
+  const first=GOALS.reduce((a,g)=>{ const m=String(g.start||"").slice(0,7); return YMRE.test(m)&&(!a||m<a)?m:a; },"");
+  let n=0, last=null, start=null, gap=0; if(!first) return {n,last,start};
+  for(let ym=cur,i=0;i<36&&ym>=first;i++,ym=ymPrev(ym)){ const v=stkMonth(ym);
+    if(v===0) break;
+    if(v===1){ n++; if(!last) last=ym; start=ym; gap=0; continue; }
+    if(ym!==cur&&ym!==wait&&stkHad(ym)&&++gap>=3) break; }
+  return {n,last,start}; }
+function stkHTML(){ let k; try{ k=streakOf(); }catch(e){ return ""; } if(k.n<2) return "";
+  return `<span class="pz-pay stk${STK_AT.includes(k.n)?" stk-hi":""}" id="stkPill">${svgI("spark")}<span>连续 <b>${k.n}</b> 个月照计划存钱${STK_AT.includes(k.n)?" 🎉":""}</span></span>`; }
+// 到 3、6、12 个月：同一段纪录每一级只庆祝一次（记在 brader-ob，不是资料）；特效关掉就只有上面那行字
+function stkCheer(){ let k; try{ k=streakOf(); }catch(e){ return; } const m=STK_AT.filter(x=>x<=k.n).pop(); if(!m||!k.start) return;
+  const o=plainObj(OB.stkC)?OB.stkC:{}; if(o.s===k.start&&o.m>=m) return; obSet("stkC",{s:k.start,m});
+  const el=$("#stkPill"); if(!el||!fxOn()) return;
+  setTimeout(()=>{ if(!el.isConnected) return; sfx("milestone"); bump(el); const b=el.getBoundingClientRect(); milestoneBurst(b.left+b.width/2,b.top+b.height/2); },REDUCE.matches?0:900); }
+if(/[?&]t=1(&|$)/.test(location.search)) setTimeout(()=>{ if(window.__B) Object.assign(window.__B,{whereOf,openAcct,stkMonth,streakOf,mtoOf}); },0); // 测试接口（第 25 轮 C）
 const heroBig=F=>F.txt?F.big:rmBig(F.n,"pz-n")+(F.done?`<span class="mtick" aria-hidden="true">✓</span>`:"");
 const heroCta=(F,ph)=>`<button class="btn ${F.calm?"ghost pz-calm":"pri"} lg${ph?" pz-cta":""}" type="button" id="pzCta">${F.b}</button>`;
 // 画好大卡以后：清单按一下存钱；这个月第一次合起来（而且是在这一次打开里存满的）：环转满、勾跳出来、里程碑庆祝，一个月只一次
 let HEROM=null;
-function bindHero(F){ const m=$("#main");
+function bindHero(F){ const m=$("#main"); try{ stkCheer(); }catch(e){}
   m.querySelectorAll("[data-mq]").forEach(b=>b.onclick=()=>{ const g=GOALS.find(x=>x.id===b.dataset.mq); if(g) openQuick(g,{pick:true}); });
   m.querySelectorAll("[data-mmore]").forEach(b=>b.onclick=()=>openGoalPick());
+  m.querySelectorAll("[data-hgo]").forEach(b=>b.onclick=()=>{ const k=b.dataset.hgo; if(k.startsWith("g:")) go("goal",k.slice(2)); else go(k); });
   const ym=today().slice(0,7), done=!!(F.ring&&F.ring.done), prev=HEROM; HEROM={ym,done}; if(!done) return;
   const first=OB.mDone!==ym; if(first) obSet("mDone",ym);
   if(!first||!prev||prev.ym!==ym||prev.done) return;
@@ -4585,8 +4930,12 @@ function openOvPanel(k,c){ const {stats,flowCard,health,tm}=c; if(k==="health"&&
   const P={flow:["每月现金流",flowCard],health:["财务健康检查",health],tm:["时光机",tm]}[k]; if(!P||!P[1]) return;
   modal({title:P[0],body:P[1],cls:"pz-panel",onMount:()=>{ const on=(id,f)=>{ const el=$(id); if(el) el.onclick=f; }; on("#ovSet",openProfile); on("#ovSpend",()=>openSpend()); on("#ovOrd",()=>{ closeSheet(); go("goals"); }); on("#ovTune",openTune); on("#ovExp",()=>{ const x=stats.find(y=>isExp(y.g,y.s)); if(x) openEdit(x.g); }); if(k==="tm") bindTM(stats); runAnims($("#sheetRoot")); drawBeams(); }}); }
 // 首页不再放「每月现金流」卡（工具里有）：有会晚的目标时，大卡里一行小字连过去
-function heroFlowHTML(c){ const F=flowView(), n=F.hasI?F.items.filter(x=>lateOf(x)>=1).length:0; if(!n||!(c.surplus>=1)) return "";
-  return `<button class="linkbtn hflow" type="button" data-pz="flow">每月盈余 ${rm(c.surplus)} ›</button>`; }
+// 第 25 轮 R：会晚的目标（首页列表、目标列表的「会晚」药丸同一个算法）：进行中、还没存够、没到期
+const lateList=()=>{ const F=flowView(); return activeSorted().map(g=>{ const s=stat(g); return {g,s,v:stv(g,s,F)}; }).filter(x=>x.g.saved<x.g.target&&!isExp(x.g,x.s)&&isLateV(x.v)); };
+// 第 25 轮 R：原本的「每月盈余 ›」+「有 N 件事」里的会晚，合成大卡里一行。填了收入：打开每月现金流（跟以前一样）；没填：去那个目标 / 目标列表
+function heroFlowHTML(c,H){ if(H&&H.alldone) return `<button class="linkbtn hflow" type="button" data-hgo="done">看成就墙 ›</button>`;
+  if(H&&H.late) return ""; const L=lateList(); if(!L.length) return ""; const hasI=flowView().hasI, one=L.length===1;
+  return `<button class="linkbtn hflow hlate" type="button" id="hLate"${hasI?' data-pz="flow"':` data-hgo="${one?"g:"+esc(L[0].g.id):"goals"}"`}><span class="hl-dot" aria-hidden="true"></span>${one?`「${esc(nmS(L[0].g.name,10))}」${esc(L[0].v.t)}`:`${L.length} 个目标会晚`} ›</button>`; }
 // 首页那一排小卡（现在只有工具页的现金流用到同一个窗口）
 function ovTilesHTML(c){ const {surplus,overBy}=c;
   // 要的钱比盈余多，但照先后顺序全部还是准时：不用黄色吓人；真的有目标会晚才用黄色
@@ -4599,10 +4948,10 @@ function renderHomePh(c){ const {ns}=c; const F=heroFocus(c), P=c;
       <div class="pz-hl"><span class="pz-l">${F.l}</span><b class="pz-big${F.txt?" tx":""}" id="pzBig"${F.txt?"":` style="--n:${rm(F.n).length-(F.done?0:1)}"`}>${heroBig(F)}</b>${F.s?`<span class="pz-s">${F.s}</span>`:""}${heroGap(F,P)}</div>
       ${heroRing(F,P,1)}${heroRows(F)}${heroSteps(F)}${heroFoot(F,P)}
       ${heroCta(F,1)}</section>${homeTodoHTML(ns,1)}
-    ${homeListPh(P)}`;
+    ${homeListPh(P)}${freeHTML(1)}${yrCardHTML()}`;
   $("#pzCta").onclick=F.f; if(ns&&$("#nsBtn")) $("#nsBtn").onclick=ns.f; bindHTodo(); bindHero(F);
   $("#main").querySelectorAll("[data-hopen]").forEach(b=>b.onclick=()=>go("goal",b.dataset.hopen)); { const a=$("#hAll"); if(a) a.onclick=()=>go("goals"); }
-  $("#main").querySelectorAll("[data-pz]").forEach(b=>b.onclick=()=>openOvPanel(b.dataset.pz,P)); bindCheck();
+  $("#main").querySelectorAll("[data-pz]").forEach(b=>b.onclick=()=>openOvPanel(b.dataset.pz,P)); bindCheck(); bindFree();
 }
 // 手机首页下面：进行中的目标（精简，最多 4 个，跟电脑总览的列表同一个顺序）
 // 每行：图标（类别淡底色）+ 名字 +「还差 RMx · 期限」+ 细进度条（会晚是琥珀色）；右边百分比 + 准时 / 会晚（「这个月要存多少」在大卡的清单）
@@ -4610,7 +4959,7 @@ function homeListPh(c){ const L=activeSorted(); if(!L.length) return ""; const t
   return `<section class="card mt pz-list hlist" aria-labelledby="hlH"><div class="chead"><div><h2 id="hlH">进行中的目标</h2></div>${L.length>1?`<button class="linkbtn" type="button" id="hAll">全部 ${L.length} 个 ›</button>`:""}</div>${totHTML(c)}
     ${top.map(g=>{ const s=stat(g), left=Math.max(0,g.target-g.saved), exp=isExp(g,s), v=stv(g,s,F), late=isLateV(v), p=+(Math.min(1,s.pct)*100).toFixed(1);
       const sub=left<=0?"金额够了":exp?`<span class="wn">已到期</span> · 还差 ${rm(left)}`:`<span class="nw">还差 ${rm(left)}</span> · ${ymLabel(g.deadline)}`, st=left<=0||exp?"":late?"会晚":v.c==="good"?"准时":v.c==="queue"?"轮不到":"";
-      return `<button class="pz-li" type="button" data-hopen="${esc(g.id)}"><span class="gic" data-t="${esc(g.type)}" aria-hidden="true">${icon(g)}</span><span class="pz-lt"><b>${esc(g.name)}</b><small>${sub}</small><span class="bar hbar${late?" late":""}" aria-hidden="true"><i data-bar="hl-${esc(g.id)}" data-to="${p}" style="width:${p}%"></i>${barTicks(g)}</span></span><span class="hnum"><span class="pz-amt">${pctS(s)}%</span>${st?`<small class="hst${late?" wn":v.c==="good"?" gd":""}">${st}</small>`:""}</span></button>`; }).join("")}</section>`; }
+      return `<button class="pz-li" type="button" data-hopen="${esc(g.id)}"><span class="gic" data-t="${esc(g.type)}" aria-hidden="true">${icon(g)}</span><span class="pz-lt"><b>${esc(g.name)}${st?` <span class="hpl">${stTag(Object.assign({},v,{rem:0}))}</span>`:""}</b><small>${sub}</small><span class="bar hbar${late?" late":""}" aria-hidden="true"><i data-bar="hl-${esc(g.id)}" data-to="${p}" style="width:${p}%"></i>${barTicks(g)}</span></span><span class="hnum"><span class="pz-amt">${pctS(s)}%</span></span></button>`; }).join("")}</section>`; }
 function renderWelcomePh(){
   $("#main").innerHTML=`<section class="welcome pz-welcome"><div class="mark" aria-hidden="true">B${sparklesHTML(4)}</div><h1>你想完成什么？</h1><p class="lead">写一句话，马上算出每天要存多少。</p>
     <div class="inp"><input id="wText" type="text" enterkeyhint="done" placeholder="例如：明年去首尔 6天5夜" autocomplete="off" aria-label="你想完成什么"></div>
@@ -4649,8 +4998,8 @@ function renderWelcomePh(){
 }
 function renderGoalsPh(){ const L={active:activeSorted(),paused:GOALS.filter(g=>g.status==="paused"),done:GOALS.filter(g=>g.status==="done")}, cur=L[PZSEG]?PZSEG:"active", list=L[cur];
   const F=flowView(), vis=cur==="active"?visOrder():null, ordOn=!!vis&&vis.length>1;
-  const drow=i=>{ const x=F.DI; if(!x) return ""; return `<div class="pz-rw" data-id="${DROW}"><div class="pz-row"><button class="pz-rm" type="button" data-debtrow>${ordOn?`<span class="rk" data-rk aria-hidden="true">${i+1}</span><span class="vh">第 ${i+1} 名：</span>`:""}<span class="pz-dic" aria-hidden="true">${icon("💳","debt")}</span><span class="pz-lt"><b>多还高利息债</b><small data-lt="dph">${ltFor(DROW,F,"dph")}</small></span></button><button class="btn ghost sm" type="button" data-debtx>改金额</button></div></div>`; };
-  const row=(g,i)=>{ const s=stat(g), left=Math.max(0,g.target-g.saved), sub=cur==="active"?(left>0?(isExp(g,s)?`<span class="wn">已到期，要设新日期</span>`:`<span class="nw">${monthTxt(g)}</span>`):"金额够了"):cur==="paused"?`${rm(g.saved)} / ${rm(g.target)}`:`${g.doneAt?dLabel(g.doneAt)+" ":""}完成`;
+  const drow=i=>{ const x=F.DI; if(!x) return ""; return `<div class="pz-rw" data-id="${DROW}"><div class="pz-row"><button class="pz-rm" type="button" data-debtrow>${ordOn?`<span class="rk" data-rk aria-hidden="true">${i+1}</span><span class="vh">第 ${i+1} 名：</span>`:""}<span class="pz-dic" aria-hidden="true">${icon("💳","debt")}</span><span class="pz-lt"><b>多还高利息债</b><small data-lt="dph">${ltFor(DROW,F,"dph")}</small></span></button><button class="btn ghost sm" type="button" data-debtx aria-label="改每月多还多少">改多还</button></div></div>`; };
+  const row=(g,i)=>{ const s=stat(g), left=Math.max(0,g.target-g.saved), sub=cur==="active"?(left>0?(isExp(g,s)?`<span class="wn">已到期，要设新日期</span>`:`<span class="nw">${stv(g,s,F).c==="queue"?"排前面的存完，就轮到它":monthTxt(g)}</span>`):"金额够了"):cur==="paused"?`${rm(g.saved)} / ${rm(g.target)}`:`${g.doneAt?dLabel(g.doneAt)+" ":""}完成`;
     return `<div class="pz-rw" data-id="${esc(g.id)}">${cur==="done"?"":`<button class="pz-act" type="button" tabindex="-1" aria-hidden="true" ${cur==="active"?`data-pzpause="${esc(g.id)}">暂停`:`data-pzresume="${esc(g.id)}">恢复`}</button>`}
       <div class="pz-row"><button class="pz-rm" type="button" data-open="${esc(g.id)}">${ordOn?`<span class="rk" data-rk aria-hidden="true">${i+1}</span><span class="vh">第 ${i+1} 名：</span>`:""}<span class="ring pz-rr${cur==="active"&&isLateV(stv(g,s,F))?" late":""}" data-fly="${esc(g.id)}" aria-hidden="true">${gauge(s.pct,"pr-"+g.id,ringTicks(g))}<span class="ring-c"><b>${pctS(s)}%</b></span></span><span class="pz-lt"><b>${esc(g.name)}<span class="vh">，存了 ${pctS(s)}%，</span>${cur==="active"?` <span data-lt="pill">${ltFor(g.id,F,"pill")}</span>`:""}</b><small>${sub}</small></span></button>${cur==="active"&&left>0?`<button class="qadd" type="button" data-qadd="${esc(g.id)}" aria-label="存钱到「${esc(g.name)}」">${svgI("piggy")}</button>`:""}</div></div>`; };
   $("#main").innerHTML=`<h1 class="vh">目标</h1><div class="pz-gh"><div class="pz-seg" role="tablist" aria-label="目标状态">${[["active","进行中"],["paused","暂停"],["done","完成"]].map(([k,t])=>`<button type="button" role="tab" data-seg="${k}" aria-selected="${cur===k}">${t}${L[k].length?` ${L[k].length}`:""}</button>`).join("")}</div><button class="btn pri gnew" type="button" id="gAdd" aria-label="新目标">${svgI("plus")}<span>新目标</span></button></div>
@@ -4675,7 +5024,7 @@ function renderGoalsPh(){ const L={active:activeSorted(),paused:GOALS.filter(g=>
 }
 function pzGoal(g,s,left){ const M=$("#main"); M.classList.add("pz-goal"); if(PZT.id!==g.id) PZT={id:g.id,tab:"now"};
   const DONE=g.status==="done", T=DONE?[["now","总结"],["log","记录"]]:[["now","这个月"],["plan","计划"],["log","记录"]]; if(DONE&&PZT.tab==="plan") PZT.tab="now"; // 存完的目标没有「计划」可看
-  [...M.children].forEach(el=>{ let k="now"; if(el.matches(".back,.phead,.kpis")) return; if(el.matches(".hero")) k="now"; else if(el.matches('.gwhen,.s3plan,details[data-sec="plan"],details[data-sec="steps"]')||(el.matches("#msCard")&&!DONE)) k="plan"; else if(el.matches('details[data-sec="chart"],details[data-sec="log"],.note')) k="log"; el.dataset.pzt=k; });
+  [...M.children].forEach(el=>{ let k="now"; if(el.matches(".back,.phead,.kpis")) return; if(el.matches(".hero")) k="now"; else if(el.matches('.gwhen,.gwhere,.s3plan,details[data-sec="plan"],details[data-sec="steps"]')||(el.matches("#msCard")&&!DONE)) k="plan"; else if(el.matches('details[data-sec="chart"],details[data-sec="log"],.note')) k="log"; el.dataset.pzt=k; });
   M.querySelectorAll("details.sec").forEach(d=>{ d.open=true; const su=d.querySelector("summary"); su.tabIndex=-1; su.addEventListener("click",e=>e.preventDefault()); });
   const row=(k,el)=>{ if(!el) return; const d=document.createElement("div"); d.className="pz-gact"; d.dataset.pzt=k; d.appendChild(el); const first=M.querySelector(`[data-pzt="${k}"]`); first?first.before(d):M.appendChild(d); };
   row(g.status==="done"?"log":"plan",$("#aEdit")); row("now",$("#aEFUsed")); { const gn=$("#gnAll"); if(gn) gn.onclick=()=>pzTab("plan"); }
@@ -4704,19 +5053,19 @@ function renderTools(){ const rows=keepRows(), C=ovData(), act=C.act, live=act.f
   const wins=(Array.isArray(S.debtWins)?S.debtWins.length:0)+GOALS.filter(g=>g.status==="done").length, nP=GOALS.filter(g=>g.status==="paused").length, hc=S.income>0?Math.round(S.expense/S.income*100):null;
   $("#main").innerHTML=`${isPh()?`<h1 class="vh">工具</h1>`:`<div class="phead"><div><h1>工具</h1><div class="meta"><span>不是每个月都要用的，都在这里</span></div></div></div>`}
     ${rows.length?`<section class="kbar" id="keep" aria-label="留住你的计划"><div class="kb-rows">${rows.join("")}</div><button class="kx" type="button" id="kOff" aria-label="不用了">×</button></section>`:""}
-    <section class="card${rows.length?"":" mt"} pz-list tools" aria-labelledby="tlH"><div class="chead"><div><h2 id="tlH">工具</h2></div></div>
+    <section class="card${rows.length?"":" mt"} pz-list tools" aria-label="工具">
       ${(()=>{ const grp=(t,h)=>h?`<h3 class="tgrp">${t}</h3><div class="tgl" data-tg="${t}">${h}</div>`:""; // 分 3 组，一组最多 4 项
-        return grp("看我的钱",li("tFlow","flow","每月现金流",C.surplus==null?"还没填收入":"每月盈余",C.surplus==null?"":rm(C.surplus))+li("tHealth","shield","财务健康检查",hc==null?"还没填收入":"开销占收入",hc==null?"":hc+"%")+li("tSpend","receipt","帮我算开销",S.expense?"每月开销":"一项一项估",S.expense?rm(S.expense):""))
-          +grp("看未来",(C.tm?li("tTm","clock","时光机","拖到未来，看每个目标存到哪里"):"")+(live.length?li("tWhat","sliders","如果每月多存一点","拖一拖，看几时存够"):"")+(live.length?li("tOpts","layers","方案比较","这笔钱放哪里，几种放法比一比"):"")+(act.length?li("tChart","trend","进度图","存款记录和进度图"):""))
-          +grp("其他",li("tAsk","chat","问 Brader","理财问题，用你自己的数字算")+li("tWall","trophy","成就墙",wins?"完成的目标、还清的债":"完成的目标会在这里",wins?wins+" 个":"")+li("tPaused","pause","暂停中的目标",nP?"":"没有",nP?nP+" 个":"")); })()}</section>
+        return grp("看我的钱",li("tFlow","flow","每月现金流",C.surplus==null?"还没填收入":"每月盈余",C.surplus==null?"":rm(C.surplus))+li("tHealth","shield","财务健康检查",hc==null?"还没填收入":"开销占收入",hc==null?"":hc+"%")+li("tSpend","receipt","帮我算开销",S.expense?"每月开销":"一项一项估",S.expense?rm(S.expense):"")+li("tBonus","gift","收到一笔额外的钱","花红、年终、退税、红包，帮你分"))
+          +grp("看未来",(C.tm?li("tTm","clock","时光机","拖到未来，看每个目标存到哪里"):"")+(live.length?li("tWhat","sliders","如果每月多存一点","拖一拖，看几时存够"):"")+(live.length?li("tOpts","layers","方案比较","这笔钱放哪里，几种放法比一比"):"")+(act.length?li("tChart","trend","进度图","存款记录和进度图"):"")+freeToolLi(li))
+          +grp("其他",li("tAsk","chat","问 Brader","理财问题，用你自己的数字算")+li("tWall","trophy","成就墙",wins?"完成的目标、还清的债":"完成的目标会在这里",wins?wins+" 个":"")+(nP?li("tPaused","pause","暂停中的目标","",nP+" 个"):"")+yrToolLi(li)); })()}</section>
     <section class="card mt pz-list" aria-labelledby="myH"><div class="chead"><div><h2 id="myH">我的</h2></div></div>
-      ${li("meProfile","user","我的资料",S.income?"净收入":"还没填",S.income?rm(S.income):"")}${li("mePay","cal","发薪日",payDay()?payTxt(payDay())+" · 可以加进日历提醒你":"还没设")}${li("meBak","save","备份与恢复",S.lastBackup?"上次 "+dLabel(S.lastBackup):"还没备份")}${li("meShare","share","分享给朋友")}${li("meLink","link","做一条目标链接","点开就填好一个目标")}${live.length?li("meSLink","piggy","做一条存钱链接","发薪日用手机「捷径」打开，直接存"):""}</section>
+      ${li("meProfile","user","我的资料",S.income?incLbl():"还没填",S.income?rm(S.income):"")}${li("mePay","cal","发薪日",payDay()?payTxt(payDay())+" · 可以加进日历提醒你":"还没设")}${li("meBak","save","备份与恢复",S.lastBackup?"上次 "+dLabel(S.lastBackup):"还没备份")}${li("meShare","share","分享给朋友")}${li("meLink","link","做一条目标链接","点开就填好一个目标")}${live.length?li("meSLink","piggy","做一条存钱链接","发薪日用手机「捷径」打开，直接存"):""}</section>
     ${isPh()?`<section class="card mt pz-list">${sw("meFx","spark","特效",FX,FX?"酷炫":"简洁")}${sw("meSound",SOUND?"sound":"mute","声音和震动",SOUND,"存钱和庆祝时")}${sw("meTap","piggy","点一下就存",TAP,"不用按住")}${sw("meHide",HIDE?"eyeoff":"eye","遮住金额",HIDE)}${sw("meTheme","moon","深色主题",!LIGHT)}</section>`:""}
     <p class="note">回报率是假设情景，用来做规划，不是保证。${storageNote()}</p>`;
   const on=(id,f)=>{ const el=$(id); if(el) el.onclick=f; };
   on("#tAsk",()=>go("ask")); on("#tFlow",()=>openOvPanel("flow",C)); on("#tHealth",()=>openOvPanel("health",C)); on("#tTm",()=>openOvPanel("tm",C));
   on("#tWhat",()=>pickGoal("看哪一个目标？",live,g=>goGoalSec(g,"whatif"))); on("#tOpts",()=>pickGoal("看哪一个目标？",live,g=>goGoalSec(g,"opts"))); on("#tChart",()=>pickGoal("看哪一个目标？",act,g=>goGoalSec(g,"chart")));
-  on("#tSpend",()=>openSpend()); on("#tWall",()=>go("done")); on("#tPaused",()=>go("paused"));
+  on("#tSpend",()=>openSpend()); on("#tBonus",()=>openBonus()); on("#tWall",()=>go("done")); on("#tPaused",()=>go("paused"));
   on("#meProfile",openProfile); on("#mePay",()=>openPay()); on("#meBak",openBackup); on("#meShare",shareApp); on("#meLink",openGLink); on("#meSLink",openSLink);
   on("#meFx",()=>setFX(!FX,$("#meFx"))); on("#meSound",()=>setSound(!SOUND)); on("#meTap",()=>setTap(!TAP)); on("#meHide",()=>setHide(!HIDE)); on("#meTheme",()=>setTheme(!LIGHT,$("#meTheme"))); bindKeep();
 }
@@ -4747,8 +5096,11 @@ function pzDrag(){ if(!isPh()) return; const m=$("#sheetRoot .modal"), b=$("#she
   m.addEventListener("touchend",()=>{ if(!on) return; on=false; m.style.transition=""; if(dy>90) closeSheet(); else m.style.transform=""; }); }
 
 /* ================= 手机版交互：按住充能、存入庆祝、换页动画、按压手感 ================= */
+// 动画时间和曲线读 style.css 最上面的变量（--dur-1/2/3、--ease-out），JS 做的动画跟 CSS 一样
+function cssVar(n,d){ try{ return getComputedStyle(document.documentElement).getPropertyValue(n).trim()||d; }catch(e){ return d; } }
+function DUR(k){ return parseFloat(cssVar("--dur-"+k,""))||[0,150,250,400][k]; }
 const pzMotion=()=>isPh()&&fxOn();
-const HOLD_MS=800, PZ_EASE="cubic-bezier(.22,.8,.3,1)", PZ_RANK={overview:0,goals:1,paused:1,goal:1.5,debt:2,tools:3,me:3,done:4,ask:5};
+const HOLD_MS=800, PZ_EASE=cssVar("--ease-out","cubic-bezier(.2,.7,.2,1)"), PZ_RANK={overview:0,goals:1,paused:1,goal:1.5,debt:2,tools:3,me:3,done:4,ask:5};
 function holdHTML(id,a,b){ if(TAP) return `<button class="btn pri lg pz-tapbtn" type="button" id="${id}">${b}</button>`; return `<button class="pz-hold" type="button" id="${id}" aria-label="${a}${b}"><svg viewBox="0 0 100 100" aria-hidden="true" focusable="false"><circle class="t" cx="50" cy="50" r="46"/><circle class="p" cx="50" cy="50" r="46" pathLength="100" transform="rotate(-90 50 50)"/></svg><span class="pz-hc"><b>${a}</b><b>${b}</b></span></button>`; }
 // 按住 0.8 秒，圆圈转满才算数；中途放手、手指滑开或切去别的 App 都当作没按
 let PZHOLD=null; document.addEventListener("visibilitychange",()=>{ if(document.hidden&&PZHOLD) PZHOLD(); });
@@ -4761,9 +5113,9 @@ function bindHold(btn,{ready,done,tip,verb}){ let t0=0,raf=0,pid=null,x0=0,y0=0,
   const check=()=>{ const r=ready?ready():true; if(r===true) return true; say(typeof r==="string"?r:""); return false; };
   const quiet=()=>{ cancelAnimationFrame(raf); raf=0; pid=null; keyOn=false; PZHOLD=null; if(stop){ stop(); stop=null; } btn.classList.remove("on"); };
   const fire=()=>{ if(fired) return; fired=true; quiet(); paint(1); btn.classList.add("full"); if(!buzz("save")) iosTickUp(); done(btn); };
-  const abort=silent=>{ if(fired||!raf) return; quiet(); btn.classList.add("back"); paint(0); if(!silent) say(`按住不放才会${verb||"存钱"}`); };
+  const abort=silent=>{ if(fired||!raf) return; quiet(); btn.classList.add("pz-back"); paint(0); if(!silent) say(`按住不放才会${verb||"存钱"}`); };
   const tick=now=>{ if(!btn.isConnected){ abort(true); return; } const p=Math.min(1,(now-t0)/HOLD_MS); paint(p); if(p>=1) fire(); else raf=requestAnimationFrame(tick); };
-  const begin=()=>{ if(fired||raf||!check()) return false; say(""); btn.classList.remove("back","shake"); btn.classList.add("on"); t0=performance.now(); PZHOLD=()=>abort(true); stop=chargeTone(HOLD_MS); buzz("down")||iosTick(); raf=requestAnimationFrame(tick); return true; };
+  const begin=()=>{ if(fired||raf||!check()) return false; say(""); btn.classList.remove("pz-back","shake"); btn.classList.add("on"); t0=performance.now(); PZHOLD=()=>abort(true); stop=chargeTone(HOLD_MS); buzz("down")||iosTick(); raf=requestAnimationFrame(tick); return true; };
   btn.addEventListener("pointerdown",e=>{ if(e.button||pid!=null) return; touchAt=performance.now(); x0=e.clientX; y0=e.clientY; if(begin()){ pid=e.pointerId; try{ btn.setPointerCapture(pid); }catch(_){} } });
   btn.addEventListener("pointermove",e=>{ if(e.pointerId===pid&&Math.hypot(e.clientX-x0,e.clientY-y0)>44) abort(); });
   ["pointerup","pointercancel"].forEach(t=>btn.addEventListener(t,e=>{ if(e.pointerId===pid) abort(); }));
@@ -4809,14 +5161,14 @@ function pzLeave(page,id,o){ if(!pzMotion()||document.documentElement.classList.
   if(o&&o.from&&o.from.querySelector(".pz-rr")){ const r0=o.from.getBoundingClientRect(), ring0=o.from.querySelector(".pz-rr").getBoundingClientRect(); return ()=>pzExpand(ghost,r0,ring0); }
   const top=from==="goal"&&page==="goals"?$("#main .pz-gsum .pz-rr"):null; if(top){ const ring1=top.getBoundingClientRect(); return ()=>pzCollapse(ghost,gid,ring1); }
   const dir=(PZ_RANK[page]||0)>=(PZ_RANK[from]||0)?1:-1; return ()=>pzSlide(ghost,dir); }
-function pzSlide(ghost,dir){ const m=$("#main"), H=document.documentElement, T={duration:280,easing:PZ_EASE}; $("#layout").appendChild(ghost); H.classList.add("pz-sliding"); let a=null;
+function pzSlide(ghost,dir){ const m=$("#main"), H=document.documentElement, T={duration:DUR(2),easing:PZ_EASE}; $("#layout").appendChild(ghost); H.classList.add("pz-sliding"); let a=null;
   try{ a=m.animate([{transform:`translateX(${dir*100}%)`},{transform:"translateX(0)"}],T); ghost.firstChild.animate([{transform:"translateX(0)"},{transform:`translateX(${-dir*100}%)`}],Object.assign({fill:"forwards"},T)); }catch(e){}
   pzRun(()=>{ try{ if(a) a.cancel(); }catch(e){} ghost.remove(); H.classList.remove("pz-sliding"); },T.duration); }
 function pzRingFly(src,from,to,D){ const f=src.cloneNode(true), k=from.width/to.width, dx=from.left-to.left, dy=from.top-to.top; f.classList.add("pz-flyring"); f.removeAttribute("data-fly"); f.style.cssText=`left:${to.left}px;top:${to.top}px;width:${to.width}px;height:${to.height}px`; $("#layout").appendChild(f);
-  try{ f.animate([{transform:`translate(${dx}px,${dy}px) scale(${k})`},{transform:`translate(${dx*.18}px,${dy*.18}px) scale(1.2)`,offset:.68},{transform:"translate(0,0) scale(1)"}],{duration:D,easing:"cubic-bezier(.3,.7,.3,1)"}); }catch(e){} return f; }
+  try{ f.animate([{transform:`translate(${dx}px,${dy}px) scale(${k})`},{transform:`translate(${dx*.18}px,${dy*.18}px) scale(1.2)`,offset:.68},{transform:"translate(0,0) scale(1)"}],{duration:D,easing:PZ_EASE}); }catch(e){} return f; }
 // 卡片放大成详情页，圆环飞到顶部变大
 function pzExpand(ghost,r0,ring0){ const m=$("#main"), ring=m.querySelector(".pz-gsum .pz-rr"); if(!ring){ pzSlide(ghost,1); return; }
-  const D=380; m.classList.add("pz-exp"); $("#layout").appendChild(ghost); const mr=m.getBoundingClientRect(), r1=ring.getBoundingClientRect(), t=r0.top-mr.top, b=mr.height-(r0.bottom-mr.top), l=r0.left-mr.left, rr=mr.right-r0.right;
+  const D=DUR(3); m.classList.add("pz-exp"); $("#layout").appendChild(ghost); const mr=m.getBoundingClientRect(), r1=ring.getBoundingClientRect(), t=r0.top-mr.top, b=mr.height-(r0.bottom-mr.top), l=r0.left-mr.left, rr=mr.right-r0.right;
   let a=null; try{ a=m.animate([{clipPath:`inset(${t}px ${rr}px ${b}px ${l}px round 14px)`,opacity:.55},{clipPath:"inset(0px 0px 0px 0px round 0px)",opacity:1}],{duration:D,easing:PZ_EASE}); ghost.animate([{opacity:1},{opacity:0}],{duration:D*.6,fill:"forwards"}); }catch(e){}
   const f=pzRingFly(ring,ring0,r1,D); ring.style.visibility="hidden";
   pzRun(()=>{ try{ if(a) a.cancel(); }catch(e){} m.classList.remove("pz-exp"); ghost.remove(); f.remove(); ring.style.visibility=""; },D); }
@@ -4824,7 +5176,7 @@ function pzExpand(ghost,r0,ring0){ const m=$("#main"), ring=m.querySelector(".pz
 function pzCollapse(ghost,gid,ring1){ const m=$("#main"), y=PZLIST&&PZLIST.id===gid?PZLIST.y:0; PZLIST=null; pageTo(y);
   const w=m.querySelector(`.pz-rw[data-id="${gid}"]`), ring=w&&w.querySelector(".pz-rr"); if(!ring){ pzSlide(ghost,-1); return; }
   if(w.getBoundingClientRect().bottom<70||w.getBoundingClientRect().top>innerHeight-100) w.scrollIntoView({block:"center"});
-  const D=340, r0=w.getBoundingClientRect(), r=ring.getBoundingClientRect(); ghost.classList.add("pz-gcol"); $("#layout").appendChild(ghost); const W=ghost.clientWidth, H=ghost.clientHeight;
+  const D=DUR(3), r0=w.getBoundingClientRect(), r=ring.getBoundingClientRect(); ghost.classList.add("pz-gcol"); $("#layout").appendChild(ghost); const W=ghost.clientWidth, H=ghost.clientHeight;
   try{ ghost.animate([{clipPath:"inset(0px 0px 0px 0px round 0px)",opacity:1},{clipPath:`inset(${r0.top}px ${W-r0.right}px ${H-r0.bottom}px ${r0.left}px round 14px)`,opacity:.2}],{duration:D,easing:PZ_EASE,fill:"forwards"}); m.animate([{opacity:.35},{opacity:1}],{duration:D}); }catch(e){}
   const f=pzRingFly(ring,ring1,r,D); ring.style.visibility="hidden";
   pzRun(()=>{ ghost.remove(); f.remove(); ring.style.visibility=""; },D); }
@@ -4900,8 +5252,9 @@ function debtStep(D,t,bonus){ const L=D.L;
   for(const x of L){ if(pool<=.005) break; if(x.n==null&&x.b>.005){ const p=Math.min(x.b,pool); x.b-=p; pool-=p; if(t===1) x.first=(x.first||0)+p; } }
   L.forEach(x=>{ if(x.n==null&&x.b<=.005){ x.b=0; x.n=t; } });
   return L.every(x=>x.n!=null); }
-// 默认每月多还多少：12 个月内还清所有高利息债（最低还款以外）
-function debtAuto(){ if(!hiDebts().length) return 0; const n=x=>simDebts(x,0).months; if(n(0)<=12) return 0;
+// 默认每月多还多少：12 个月内还清所有高利息债（最低还款以外）；填了收入、盈余不够的话，最多用全部盈余（debtAuto12 = 不看盈余的数字）
+function debtAuto(){ const a=debtAuto12(); if(!(S.income>0)) return a; return Math.min(a,Math.max(0,Math.floor(S.income-S.expense))); }
+function debtAuto12(){ if(!hiDebts().length) return 0; const n=x=>simDebts(x,0).months; if(n(0)<=12) return 0;
   let lo=0, hi=Math.max(1,hiDebts().reduce((a,d)=>a+d.bal,0)); for(let i=0;i<40;i++){ const m=(lo+hi)/2; if(n(m)<=12) hi=m; else lo=m; } return Math.ceil(hi/10)*10; }
 const debtXOf=()=>typeof S.debtX==="number"&&S.debtX>=0?S.debtX:debtAuto();
 // 和下面逐月模拟同一个算法（同样的误差容许），照计划的目标才不会多出或少掉一个月
@@ -4972,14 +5325,14 @@ function flowView(){ const F=flowNow(), A=mAlloc().F, k=FLOWC.k+"|"+MALLOC.k; if
    没填收入：每个目标都分得到自己要的，跟以前一样。 */
 let MALLOC={k:null,v:null};
 function mAlloc(){ const k=snapState()+"|"+today().slice(0,7); if(MALLOC.k===k) return MALLOC.v;
-  const needOf={}; GOALS.forEach(g=>{ if(g.status!=="active") return; const s=stat(g); if(isExp(g,s)) return; needOf[g.id]=monthNeed(g,s).need; });
+  const needOf={}; GOALS.forEach(g=>{ if(g.status!=="active") return; const s=stat(g); if(isExp(g,s)) return; const z=g.saved>=g.target?ndGet(g):null; needOf[g.id]=z!=null?z:monthNeed(g,s).need; }); // 第 25 轮：这个月存满的，照月初记下的数字（别的目标分到的不会变）
   const F=flowSim({needOf,months:1}), by={}; F.items.forEach(x=>{ if(x.k==="g") by[x.id]={a0:x.a0,p0:x.p0,want:x.want0}; });
   MALLOC={k,v:{hasI:F.hasI,sur:F.sur,by,F,needOf}}; return MALLOC.v; }
 function mInfo(g){ const s=stat(g), b=monthNeed(g,s), A=mAlloc(), x=A.by[g.id];
   // rest 取整到 RM1（跟画面上 rm() 一样）：首页大卡的合计 = 每一项加起来，不会差 RM1、RM3
   if(!x) return {share:b.need,want:b.need,got:b.got,rest:Math.max(0,Math.round(b.need-b.got)),under:false,park:0,s,hasI:A.hasI};
   const share=Math.round(x.p0), park=Math.max(0,Math.round(x.p0-x.a0));
-  return {share,want:Math.round(x.want),got:b.got,rest:Math.max(0,Math.round(share-b.got)),under:A.hasI&&x.want-x.a0>=1,park,s,hasI:A.hasI}; }
+  return {share,want:Math.round(x.want),got:b.got,rest:g.saved>=g.target?0:Math.max(0,Math.round(share-b.got)),under:A.hasI&&x.want-x.a0>=1,park,s,hasI:A.hasI}; }
 // 显示用的状态只有三种说法：准时 / 会晚 / 这个月轮不到（已完成、暂停、金额够了、到期是目标本身的状态，照旧）。
 // 填了收入：照「每个月的钱怎么分」来说；没填收入：照原本的计划比（落后 = 照原本的每月金额会晚）。
 // 会晚的话 d = 晚几个月（算得出来才有），when = 预计哪个月存够；目标页的「预计完成」用同一个数，两边不会打架。
@@ -5081,7 +5434,7 @@ function renderDebt(){
       :`<section class="card empty eempty" id="dEmpty">${emptyArt("debt")}<h2>${paid.length?"现在没有要还的债":"把所有的债列出来"}</h2><p>${paid.length?"做得好。有新的贷款再加进来。":"信用卡、personal loan、BNPL、车贷、房贷、PTPTN 都可以填。会帮你排好先还哪一笔，算出几时变 RM0。"}</p><div class="e-btns"><button class="btn pri" type="button" id="dAdd">${svgI("plus")}新增一笔债</button>${paid.length?"":`<button class="btn ghost" type="button" id="dNone">我没有债</button>`}</div></section>`}${paidHTML}`;
     bindDebt(); return; }
   const p=planDebt(), only=simDebts(0,0,true), sum=hi.reduce((a,d)=>a+d.bal,0), eta=p.done?addMonthsYM(p.months):null, etaL=p.done?finYM(p.months):null, each=Object.fromEntries(p.each.map(x=>[x.id,x]));
-  const save1=only.done&&p.done?Math.max(0,only.interest-p.interest):null, paus=otherGoalsList(), noInc=!(S.income>0), alerts=[];
+  const save1=only.done&&p.done?Math.max(0,only.interest-p.interest):null, paus=otherGoalsList(), noInc=!(S.income>0), alerts=[], pzL=[];
   // 只付银行单上的最低还款要多久、多少利息；最大的秘诀是每月固定付一样多
   const hasCard=hi.some(d=>d.kind==="card"), roundI=v=>rm(Math.round(v/10)*10);
   const alert=(tone,ic,t,d,b,id)=>`<div class="next ${tone} dalert"><div class="t"><span class="ic">${svgI(ic)}</span><div><b>${t}</b><span>${d}</span></div></div>${b?`<button class="btn ghost sm" type="button" id="${id}">${b}</button>`:""}</div>`;
@@ -5092,19 +5445,22 @@ function renderDebt(){
     if(!noInc&&p.gap>0) efA=["info","shield","救命的钱还差 "+rm(p.gap),`先存满它，这些债暂时每月照付 ${rm(hi.reduce((a,d)=>a+d.min,0))}，不要跟着银行单上的最低还款越付越少。不然一有紧急状况又要刷卡应急，回到原点。${efLowTxt()}${p.efWhen?` 照现在的盈余，预计 ${ymLabel(p.efWhen)} 存满。`:p.efN?` 照现在的盈余，大约 ${durTxt(p.efN)}存满。`:""}`,GOALS.some(g=>g.type==="emergency"&&g.status!=="paused")?"查看":"建立救命的钱","dEF"];
     if(!noInc&&paus.length){ const q=planDebt({paused:true}), early=p.done&&q.done?p.months-q.months:null, less=p.done&&q.done?p.interest-q.interest:0;
       const pm=paus.reduce((a,g)=>a+mInfo(g).share,0); // 跟目标页「本月计划」同一个数字
-      if((!p.done&&q.done)||early>=1||less>=1) pzA=["warn","pause",`暂停 ${paus.length} 个其他目标，先还债`,`${esc(paus.map(g=>g.name).slice(0,3).join("、"))}${paus.length>3?" 等":""}这个月的本月计划一共 ${rm(pm)}。${early>=1?`暂停后可以早 ${durTxt(early)}还清，少付 ${rm(less)} 利息。`:p.done&&pm>=1?`暂停后每月可以多还 ${rm(pm)}，少付 ${rm(less)} 利息。`:p.done?`暂停后少付 ${rm(less)} 利息。`:`暂停后，${durTxt(q.months)}就能还清。`}`,"一键暂停","dPause",less]; }
+      if((!p.done&&q.done)||early>=1||less>=1) pzA=["warn","pause",`暂停 ${paus.length} 个其他目标，先还债`,`${esc(paus.map(g=>g.name).slice(0,3).join("、"))}${paus.length>3?" 等":""}这个月的本月计划一共 ${rm(pm)}。${early>=1?`暂停后可以早 ${durTxt(early)}还清，少付 ${rm(less)} 利息。`:p.done&&pm>=1?`暂停后每月可以多还 ${rm(pm)}，少付 ${rm(less)} 利息。`:p.done?`暂停后少付 ${rm(less)} 利息。`:`暂停后，${durTxt(q.months)}就能还清。`}`,"一键暂停","dPause",less]; PZ_LAST=pzA; pzL.push(early>=1?`早 ${durTxt(early)}还清${less>=1?`，少付 ${rm(less)} 利息`:""}`:less>=1?`少付 ${rm(less)} 利息`:!p.done&&q.done?`${durTxt(q.months)}就能还清`:""); }
     // 救命的钱还没存满：一句话 + 两个按钮，其他数字收进「为什么？」
     if(efA){ const hm=hi.reduce((a,d)=>a+d.min,0), when=p.efWhen?`，约 <span class="nob">${ymLabel(p.efWhen)}</span>`:p.efN?`，大约 <span class="nob">${durTxt(p.efN)}</span>`:"";
       alerts.push(`<div class="next info dalert dshort" id="dBan"><div class="t"><span class="ic">${svgI("shield")}</span><div><b>先存满救命的钱（还差 ${rm(p.gap)}${when}），这段时间${hasCard?"信用卡":"这些债"}每月照付 ${rm(hm)}。</b>`
         +`<div class="dwhy" id="dWhyBox" hidden><p>为什么先存救命的钱：不然一有紧急状况又要刷卡应急，回到原点。所以这段时间每月照付 ${rm(hm)}，不要跟着银行单上的最低还款越付越少。${efLowTxt()}</p>${pzA?`<p>也可以${pzA[2]}：${pzA[3]}</p>`:""}<p><button class="linkbtn" type="button" id="dEF">${efA[4]==="查看"?"看救命的钱":efA[4]} ›</button></p></div></div></div>`
-        +`<div class="dbtns">${pzA?`<button class="btn ghost sm" type="button" id="dPause">一键暂停其他目标${pzA[6]>=1?`（少付 ${rm(pzA[6])} 利息）`:""}</button>`:""}<button class="btn ghost sm" type="button" id="dWhy" aria-expanded="false" aria-controls="dWhyBox">为什么？</button></div></div>`); }
-    else if(pzA) alerts.push(alert(...pzA));
+        +`<div class="dbtns"><button class="btn ghost sm" type="button" id="dWhy" aria-expanded="false" aria-controls="dWhyBox">为什么？</button></div></div>`); }
+    
   }
+  // 第 25 轮 R：大卡下面一行「暂停其他目标」+ 大卡里「每月多还 RMx ›」，两个最有用的动作都不用先展开
+  const pzH=pzL.length?`<div class="rtip dpz" id="dPzLine"><span class="hb-ic" aria-hidden="true">${svgI("pause")}</span><span class="hb-t"><b>暂停 ${paus.length} 个其他目标，先还债</b><span class="d">${pzL[0]?pzL[0]+"。":""}存了的钱不会动。</span></span><button class="btn ghost sm" type="button" id="dPause">一键暂停</button></div>`:"";
+  const dxI=hi.length&&debtRowOn()?flowView().DI:null, dxB=dxI?`<button class="linkbtn hflow dxbtn" type="button" id="dX2">每月多还 ${rm(dxI.need)} ›</button>`:"";
   const upd=S.debtUpd&&S.debtUpd.slice(0,7)===today().slice(0,7);
   let pace="";
   if(hi.length&&eta&&S.debtBase&&debtList().some(d=>d.log&&d.log.length)){ const g=ymGap(S.debtBase,eta); pace=g>=1?`<span class="pill good">比计划早 ${durTxt(g)}</span>`:g<=-1?`<span class="pill warn">比计划晚 ${durTxt(-g)}</span>`:`<span class="pill good">照计划进行</span>`; }
   const top0=hi[0], first0=top0&&each[top0.id]?each[top0.id].first||top0.min:0;
-  const hero=hi.length?`<section class="card pz-hero pz-dh ddh mt" id="dHero"><h2 class="vh">高利息债</h2><div class="pz-hl"><b class="pz-dn"><span class="vh">现在先还：</span>${esc(top0.name)} <span class="pill warn">${top0.rate}%</span></b><span class="pz-l" style="margin-top:12px">这个月还</span><b class="pz-big" id="pzPay">${rmBig(first0)}</b><button class="btn pri lg pz-cta ddh-cta" type="button" id="dUpd">更新账单${updDot()}</button></div><div class="ddh-r">${debtPathsHTML(p,only,etaL,save1,hasCard,pace)}</div></section>`
+  const hero=hi.length?`<section class="card pz-hero pz-dh ddh mt" id="dHero"><h2 class="vh">高利息债</h2><div class="pz-hl"><b class="pz-dn"><span class="vh">现在先还：</span>${esc(top0.name)} <span class="pill warn">${top0.rate}%</span></b><span class="pz-l" style="margin-top:12px">这个月还</span><b class="pz-big" id="pzPay">${rmBig(first0)}</b><button class="btn pri lg pz-cta ddh-cta" type="button" id="dUpd">更新账单${updDot()}</button>${dxB}</div><div class="ddh-r">${debtPathsHTML(p,only,etaL,save1,hasCard,pace)}</div></section>`
     :`<section class="card mt dnohi" id="dHero"><p style="margin:0">没有超过 ${DEBT_HI}% 利息的债。下面这些照常付月供就好，不用急着提前还。</p><button class="btn pri pz-cta ddh-cta" type="button" id="dUpd">更新账单${updDot()}</button></section>`;
   const row=(d,i)=>{ const x=each[d.id], pay=x&&x.first!=null?x.first:d.min, pc=Math.max(0,Math.min(100,(1-d.bal/Math.max(1,d.startBal))*100));
     return `<div class="td-row drow" data-debt="${esc(d.id)}"><span class="td-ic drank" aria-hidden="true">${i+1}</span><div class="td-main"><b>${esc(d.name)} <span class="pill warn">${d.rate}%</span>${i===0?' <span class="pill navy">先还这一笔</span>':""}</b>
@@ -5116,18 +5472,18 @@ function renderDebt(){
   // 第 18 轮：提醒、排第几、为什么，全部收进大卡下面一行小字（id="dMore"，点了展开）；「计算假设…」那句也收进去（开销比月供少的提醒照旧放外面）
   const lead=!hi.length?null:noInc?["info","user","先填收入和开销"]:!p.done?["warn","alert","现在的还款追不上利息"]:p.gap>0?["info","shield","先存满救命的钱"]:alerts.length?["warn","pause",`暂停 ${paus.length} 个其他目标，先还债`]:null;
   const rk=hi.length?dxRank():null, dx=hi.length?dxLine():"", dwhy=hi.length?debtWhyHTML(p,etaL,hasCard):"", note0="计算假设利率不变、不再新增债务，实际以银行账单为准。";
-  const dmS=[lead?`<span class="dm-l ${lead[0]}">${svgI(lead[1])}${lead[2]}</span>`:"",rk?`<span class="nw">排第 ${rk.i+1}</span>`:""].filter(Boolean);
+  const dmS=[lead?`<span class="dm-l ${lead[0]}">${svgI(lead[1])}${lead[2]}</span>`:"",rk?`<span class="nw">多还债排第 ${rk.i+1}${rk.i?`（前面 ${rk.i} 个先分钱）`:"（最先分钱）"}</span>`:""].filter(Boolean);
   const more=alerts.length||dx||dwhy?`<details class="dmore" id="dMore"${DMORE?" open":""}><summary><span class="dm-s">${dmS.length?dmS.join('<span class="dm-dot" aria-hidden="true">·</span>'):"看细节"}</span><span class="dm-c">${DMORE?"收起":"展开"}</span></summary><div class="dm-b">${alerts.join("")}${dx}${dwhy}${lowExp?"":`<p class="note dm-note">${note0}</p>`}</div></details>`:"";
   const noteH=more&&!lowExp?"":`<p class="note">${lowExp?`<span class="wn">你填的每月开销比这些月供（${rm(minSum)}）还少，记得把月供算进开销。</span> `:""}${note0}</p>`;
   if(isPh()){ const top=hi[0], first=top&&each[top.id]?each[top.id].first||top.min:0, sh=(d,i)=>`<button class="pz-li drow" type="button" data-debt="${esc(d.id)}" data-dopen="${esc(d.id)}">${i!=null?`<span class="td-ic drank" aria-hidden="true">${i+1}</span>`:`<span class="td-ic" aria-hidden="true">${svgI("clock")}</span>`}<span class="pz-lt"><b>${esc(d.name)} <span class="pill ${i!=null?"warn":"paused"}">${d.rate}%${d.rt==="flat"?" 平息":""}</span></b>${i===0&&hi.length===1&&!flatTip(d)?"":"<small>"}${i===0&&hi.length===1?"":i!=null&&each[d.id]&&each[d.id].n!=null?`预计 ${ymLabel(finYM(each[d.id].n))} 还清`:`每月 ${rm(d.min)}`}${flatTip(d)?`<br><span data-flat>${esc(flatTip(d))}</span>`:""}${i===0&&hi.length===1&&!flatTip(d)?"":"</small>"}</span><b class="pz-amt">${rmH(d.bal)}</b></button>`;
-    $("#main").innerHTML=`<h1 class="vh">还债</h1>`+(top?`<section class="card pz-hero pz-dh" id="dHero"><div class="pz-hl"><b class="pz-dn"><span class="vh">现在先还：</span>${esc(top.name)} <span class="pill warn">${top.rate}%</span></b><span class="pz-l" style="margin-top:10px">这个月还</span><b class="pz-big" id="pzPay">${rmBig(first)}</b>${debtPathsHTML(p,only,etaL,save1,hasCard,pace)}</div><button class="btn pri lg pz-cta" type="button" id="dUpd">更新账单${updDot()}</button></section>`
-      :`<section class="card" id="dHero"><p style="margin:0 0 12px">没有超过 ${DEBT_HI}% 利息的债。下面这些照常付月供就好，不用急着提前还。</p><button class="btn pri lg pz-cta" type="button" id="dUpd">更新账单${updDot()}</button></section>`)+more+
+    $("#main").innerHTML=`<h1 class="vh">还债</h1>`+(top?`<section class="card pz-hero pz-dh" id="dHero"><div class="pz-hl"><b class="pz-dn"><span class="vh">现在先还：</span>${esc(top.name)} <span class="pill warn">${top.rate}%</span></b><span class="pz-l" style="margin-top:10px">这个月还</span><b class="pz-big" id="pzPay">${rmBig(first)}</b>${debtPathsHTML(p,only,etaL,save1,hasCard,pace)}</div><button class="btn pri lg pz-cta" type="button" id="dUpd">更新账单${updDot()}</button>${dxB}</section>`
+      :`<section class="card" id="dHero"><p style="margin:0 0 12px">没有超过 ${DEBT_HI}% 利息的债。下面这些照常付月供就好，不用急着提前还。</p><button class="btn pri lg pz-cta" type="button" id="dUpd">更新账单${updDot()}</button></section>`)+pzH+more+
       (hi.length?`<section class="card mt pz-list" id="dHi"><div class="chead"><div><h2>还款顺序</h2></div></div>${hi.map((d,i)=>sh(d,i)).join("")}</section>`:"")+
       (lo.length?`<section class="card mt pz-list" id="dLo"><div class="chead"><div><h2>照常付月供</h2></div></div>${lo.map(d=>sh(d)).join("")}</section>`:"")+
       askHint("card")+`<button class="btn ghost lg pz-cta mt" type="button" id="dAdd">${svgI("plus")}新增一笔债</button>`+(paid.length?`<details class="sec mt" id="dPaid"><summary>已经还清<span class="hint">${paid.length} 笔</span></summary><div class="body">${paidHTML}</div></details>`:"")+
       noteH;
     bindDebt(); return; }
-  $("#main").innerHTML=head+hero+more+askHint("card")+
+  $("#main").innerHTML=head+hero+pzH+more+askHint("card")+
     (hi.length?`<section class="card mt todo" id="dHi"><div class="chead"><div><h2>还款顺序</h2><p class="sub">利息最高的先还，其他的先付最低还款${hi.length>1?` · 一共还欠 ${rm(sum)}`:""}</p></div></div>${hi.map(row).join("")}</section>`:"")+
     (lo.length?`<section class="card mt todo" id="dLo"><div class="chead"><div><h2>照常付月供</h2><p class="sub">${DEBT_HI}% 或以下，不用急着提前还</p></div></div>${lo.map(loRow).join("")}</section>`:"")+paidHTML+
     noteH;
@@ -5154,12 +5510,12 @@ function dxRank(){ if(!debtRowOn()) return null; const F=flowView(), vis=visOrde
 let DMORE=false; // 还债页下面那一行有没有打开（重画页面时照旧）
 // 多还高利息债在先后顺序里排第几、每月多还多少
 function dxLine(){ if(!debtRowOn()) return ""; const F=flowView(), x=F.DI, vis=visOrder(), i=vis.indexOf(DROW); if(!x) return "";
-  return `<p class="sub dxline" id="dxLine">在先后顺序排第 ${i+1}（共 ${vis.length} 个），最低还款以外每月多还 <b>${rm(x.need)}</b>${x.wait0?"，救命的钱存满后才开始":x.want0-x.a0>=.5?`，<span class="wn">这个月只分到 ${rm(x.a0)}</span>`:""}${x.spare0>=1?`；分完剩下的 ${rm(x.spare0)} 也拿来还`:""}。 <button class="linkbtn" type="button" id="dX">改金额</button> · <button class="linkbtn" type="button" id="dOrd">排先后</button></p>`; }
+  return `<p class="sub dxline" id="dxLine">多还高利息债在存钱的先后顺序排第 ${i+1}（共 ${vis.length} 个）：每个月剩的钱，排前面的先分到。最低还款以外每月多还 <b>${rm(x.need)}</b>${x.wait0?"，救命的钱存满后才开始":x.want0-x.a0>=.5?`，<span class="wn">这个月只分到 ${rm(x.a0)}</span>`:""}${x.spare0>=1?`；分完剩下的 ${rm(x.spare0)} 也拿来还`:""}。 <button class="linkbtn" type="button" id="dX">改每月多还多少</button> · <button class="linkbtn" type="button" id="dOrd">排先后</button></p>`; }
 // 问 Brader 不常驻：在用得到的地方给一个入口（还债页：先还债还是先存钱？我的目标：先存哪一个？）
 const askHint=id=>{ const q=ASK.find(x=>x.id===id); return q?`<p class="askhint"><button class="linkbtn" type="button" data-askq="${esc(id)}">${svgI("chat")}${esc(q.q)} 问 Brader ›</button></p>`:""; };
 const bindAskHint=()=>$("#main").querySelectorAll("[data-askq]").forEach(b=>b.onclick=()=>go("ask",b.dataset.askq));
 function bindDebt(){ const on=(id,f)=>{ const el=$(id); if(el) el.onclick=f; }; bindAskHint();
-  on("#dAdd",()=>openDebtForm()); on("#dUpd",openDebtUpdate); on("#dNone",()=>{ obSet("noDebt",1); render(); const a=$("#dAdd"); if(a) a.focus({preventScroll:true}); }); on("#dX",openDebtX); on("#dOrd",()=>go("goals")); on("#dUpd2",openDebtUpdate); on("#dSpend",()=>openSpend()); on("#dPause",pauseForDebt);
+  on("#dAdd",()=>openDebtForm()); on("#dUpd",openDebtUpdate); on("#dNone",()=>{ obSet("noDebt",1); render(); const a=$("#dAdd"); if(a) a.focus({preventScroll:true}); }); on("#dX",openDebtX); on("#dX2",openDebtX); on("#dOrd",()=>go("goals")); on("#dUpd2",openDebtUpdate); on("#dSpend",()=>openSpend()); on("#dPause",pauseForDebt);
   { const dm=$("#dMore"); if(dm) dm.addEventListener("toggle",()=>{ DMORE=dm.open; const c=dm.querySelector(".dm-c"); if(c) c.textContent=dm.open?"收起":"展开"; }); }
   on("#dpWhy",()=>{ const b=$("#dpWhyBox"), x=$("#dpWhy"); if(!b) return; b.hidden=!b.hidden; x.setAttribute("aria-expanded",String(!b.hidden)); });
   on("#dWhy",()=>{ const b=$("#dWhyBox"), x=$("#dWhy"); if(!b) return; b.hidden=!b.hidden; x.setAttribute("aria-expanded",String(!b.hidden)); });
@@ -5170,7 +5526,15 @@ function bindDebt(){ const on=(id,f)=>{ const el=$(id); if(el) el.onclick=f; }; 
 }
 function delDebt(d){ confirmBox({title:"删除这笔债？",text:`「${esc(d.name)}」`,sub:"这笔债和它的更新记录都会删除。",ok:"删除",danger:true,
     onOk:()=>{ S.debts=debtList().filter(x=>x.id!==d.id); if(S.debts.length) syncDebtM(); else { delete S.debts; delete S.debtBase; delete S.debtUpd; S.debt=0; } if(S.debts) rebaseDebt(); save(); toast("已删除「"+d.name+"」"); render(); }}); }
-function pauseForDebt(){ const L=otherGoalsList(); if(!L.length) return; const snap=undoSnap(), view={page:VIEW.page,id:VIEW.id};
+var PZ_LAST=null; // var：还债页在这行之前就可能画出来；还债页上一次算好的「暂停会怎样」（标题、说明），给确认窗口用
+function pauseForDebt(){ const L=otherGoalsList(); if(!L.length) return; const P=PZ_LAST;
+  modal({title:`暂停 ${L.length} 个目标，先还债？`,
+    body:`<ul class="pzlist">${L.map(g=>`<li>${icon(g)} <b>${esc(g.name)}</b> <span class="sub">已存 ${rm(g.saved)}</span></li>`).join("")}</ul>`
+      +(P?`<p class="ctext">${P[3]}</p>`:"")
+      +`<p class="sub" style="margin:8px 0 0">已经存的钱留着，不会动。暂停的时候，它们每月不分钱，省下来的拿去还债。高利息债还清以后，会问你要不要一起恢复；也可以在「目标 → 暂停」随时恢复。</p>`,
+    foot:`<button class="btn ghost" type="button" id="pzNo">取消</button><button class="btn pri" type="button" id="pzYes">暂停 ${L.length} 个目标</button>`,focus:"#pzNo",
+    onMount:()=>{ $("#pzNo").onclick=closeSheet; $("#pzYes").onclick=()=>{ closeSheet(); pauseNow(L); }; }}); }
+function pauseNow(L){ const snap=undoSnap(), view={page:VIEW.page,id:VIEW.id};
   L.forEach(g=>{ g.status="paused"; g.pausedAt=today(); g.pausedBy="debt"; }); rebaseDebt(); save(); render(); offerUndo(`已暂停 ${L.length} 个目标，先还债`,snap,view); }
 function openDebtForm(d,pre){ pre=pre||{}; const kind=d?d.kind:pre.kind||"card", K=DEBT_KINDS[kind];
   const sugg=b=>b>0?Math.max(50,Math.ceil(b*.05)):"";
@@ -5250,6 +5614,126 @@ function showDebtWin(w,snap,view,lo){ const P=GOALS.filter(g=>g.status==="paused
       if($("#wGo")) $("#wGo").onclick=()=>{ P.forEach(g=>{ g.status="active"; delete g.pausedBy; }); save(); closeSheet(); const late=P.some(g=>deadlineDate(g.deadline)<new Date()); toast(late?"已恢复。有目标的期限过了，请设新日期":"已恢复暂停的目标",late?"info":"ok"); go("goals"); }; }});
 }
 
+/* ================= 第 25 轮 A：额外的钱怎么分 + 收入不固定 =================
+   额外的钱（花红、年终、退税、红包、卖东西）：先留一部分给自己花（Brader 的 50% 加薪法则：最多一半拿去享受，
+   另外一半存起来；有高利息债就先选 0%，先还债），剩下的照「先后顺序」（orderAll，跟每个月分钱同一个顺序）分：
+   救命的钱 → 多还高利息债（利息高的先）→ 其他目标，排前面的存满才轮到下一个。全部满了还有剩，就是「剩下的」（不记进目标）。
+   只是预览；按「照这样存」才记：每个目标一笔存钱记录（备注写来源），每笔债记一次新的余额。可以撤销。
+   收入不固定（「我的资料」打开）：S.incVar = true，S.incAvg = 平常大约多少，S.income = 收入少的月份。
+   网站全部计划都用 S.income 算，所以差的月份也做得到；关掉时 S.income 换回平常的数字。
+   对完账以后，首页问一次「上个月收入比少的月份多吗？」，多的话直接用上面的分法。S.incAsk = 这个月问过了（YYYY-MM）。
+   全部是可选栏位：旧资料没有就当作没开。 */
+function incOn(){ return S.incVar===true&&S.incAvg>0; }
+function incLbl(){ return incOn()?"收入少的月份":"净收入"; }
+// 资料检查（cleanData 叫它）：坏的拿掉，不会让整份资料读不进来
+function incClean(S0){
+  if("incVar" in S0&&S0.incVar!==true) delete S0.incVar;
+  if("incAvg" in S0){ const n=numIn(S0.incAvg); if(isFinite(n)&&n>0&&n<=DATA_MAX) S0.incAvg=n; else delete S0.incAvg; }
+  if(S0.incVar&&!(S0.incAvg>0)) delete S0.incVar; // 没有平常的数字：当作没开
+  if(!S0.incVar) delete S0.incAvg; else if(S0.incAvg<(+S0.income||0)) S0.incAvg=+S0.income;
+  if("incAsk" in S0&&!YMRE.test(S0.incAsk)) delete S0.incAsk; }
+Object.assign(IC,{gift:GI.gift});
+function bnSources(){ return ["花红","年终","退税","红包","卖东西","其他"]; }
+function bnPcts(){ return [0,.1,.2,.3,.5]; }
+function bnSpend0(){ return hiDebts().length?0:.5; }
+// 怎么分（只算，不改资料）：rows = 自己花、（照先后顺序）救命的钱 / 每笔高利息债 / 目标、剩下的。max = 最多放多少（存满、还清）
+function bonusPlan(amt,pct){ amt=r2(Math.max(0,+amt||0)); const sp=r2(amt*Math.max(0,Math.min(1,+pct||0))); let left=r2(amt-sp);
+  const rows=[{k:"spend",id:"spend",a:sp}], take=max=>{ const a=r2(Math.max(0,Math.min(left,max))); left=r2(left-a); return a; };
+  orderAll().forEach(id=>{
+    if(id===DROW){ hiDebts().forEach(d=>{ const max=r2(d.bal); if(max>=.01) rows.push({k:"d",id:d.id,d,max,a:take(max)}); }); return; }
+    const g=GOALS.find(x=>x.id===id); if(!g||g.status!=="active") return; if(isExp(g,stat(g))) return; // 过期的要先设新日期
+    const max=r2(g.target-g.saved); if(max>=.01) rows.push({k:"g",id:g.id,g,max,a:take(max)}); });
+  rows.push({k:"rest",id:"rest",a:left}); return rows; }
+// 照这样存：一次记好，回传 {nG,sumG,nD,sumD,full,cleared,win}
+function bonusApply(rows,note){ const out={nG:0,sumG:0,nD:0,sumD:0,full:[],cleared:[],win:null};
+  rows.forEach(r=>{ const a=r2(r.a); if(!(a>=.01)) return;
+    if(r.k==="g"){ const g=GOALS.find(x=>x.id===r.id); if(!g||g.status!=="active") return; g.log.push({id:uid(),d:today(),a,k:"add",n:note}); recomputeSaved(g); out.nG++; out.sumG=r2(out.sumG+a); if(g.saved>=g.target-.005) out.full.push(g); }
+    else if(r.k==="d"){ const d=liveDebts().find(x=>x.id===r.id); if(!d) return; const v=r2(Math.max(0,d.bal-a)); d.log=Array.isArray(d.log)?d.log:[]; d.log.push({d:today(),b:v}); d.bal=v; if(v<=.005){ d.bal=0; d.paidAt=today(); out.cleared.push(d); } out.nD++; out.sumD=r2(out.sumD+a); } });
+  if(out.nD) syncDebtM();
+  if(out.cleared.some(isHi)&&!hiDebts().length){ const W=debtList().filter(d=>d.paidAt&&isHi(d)&&!d.won); if(W.length){ // 高利息债全部还清：跟「更新账单」一样收进成就墙
+    out.win={d:today(),n:W.length,amt:W.reduce((a,d)=>a+d.startBal,0),m:W.reduce((a,d)=>a+d.min,0),ds:W}; S.debtWins=(Array.isArray(S.debtWins)?S.debtWins:[]).concat({d:out.win.d,n:out.win.n,amt:out.win.amt}); W.forEach(d=>{ d.won=true; }); } }
+  out.full.forEach(g=>{ const R=rollPlan(g); g.status="done"; g.doneAt=today(); const back=applyRoll(R); if(back) g.roll=back; else delete g.roll; }); // 存满的目标：跟存钱存满一样标记完成
+  return out; }
+/* 「收到一笔额外的钱」窗口。o.amt = 预填金额；o.inc = 从「上个月收入比少的月份多吗」进来（YYYY-MM） */
+function openBonus(o={}){ const rm=rmAmt, SRC=bnSources(), // 这个窗口的金额有角有分就写到分（RM0.55 不会变 RM1）
+  PC=bnPcts(), inc=typeof o.inc==="string"&&YMRE.test(o.inc)?o.inc:null;
+  let src=inc?"":"花红", pct=bnSpend0(), amt=o.amt>0?cent(o.amt):null, rows=null, edited=false, busy=false;
+  const hint=()=>`Brader 的 50% 法则：多出来的钱，最多一半拿去享受，另外一半存起来。${hiDebts().length?"你还有高利息债：Brader 说先存好救命的钱、还清高利息债，才提高生活，所以先选 0%。":""}`;
+  modal({title:inc?`${monLabel(inc)}多出来的钱`:"收到一笔额外的钱",sub:inc?`收入超过 ${rm(S.income)} 的那部分，帮你分掉。`:"花红、年终、退税、红包、卖东西，帮你分好。",form:"bnForm",
+    body:`${inc?"":`<div class="chips bn-src" role="group" aria-label="是什么钱">${SRC.map(s=>`<button type="button" class="chip" data-bns="${s}" aria-pressed="${s===src}">${s}</button>`).join("")}</div>`}
+      <div class="field" id="fBn"><label for="bnAmt">${inc?`${monLabel(inc)}超过 ${rm(S.income)} 多少`:"收到多少"}</label><div class="inp"><span>RM</span><input id="bnAmt" type="number" inputmode="decimal" min="0" step="any" placeholder="例如 3000" autocomplete="off" value="${amt||""}"></div><div class="ferr"></div></div>
+      <div class="field bn-pct"><span class="bn-l" id="bnPL">留多少给自己花</span><div class="seg" role="group" aria-labelledby="bnPL">${PC.map(p=>`<button type="button" data-bnp="${p}" aria-pressed="${p===pct}">${Math.round(p*100)}%</button>`).join("")}</div><span class="sphint">${hint()}</span></div>
+      <div id="bnList" aria-live="polite"></div>`,
+    foot:`<button class="btn ghost" type="button" id="bnNo">取消</button><button class="btn pri" type="submit" id="bnOk">照这样存</button>`,focus:"#bnAmt",
+    onMount:()=>{ $("#bnNo").onclick=closeSheet;
+      const nm=r=>r.k==="spend"?"留给自己花":r.k==="rest"?"剩下的":r.k==="d"?`多还「${esc(r.d.name)}」`:esc(r.g.name);
+      const ic=r=>r.k==="spend"?icon("🛍","other"):r.k==="rest"?icon("🌱","other"):r.k==="d"?icon("💳","debt"):icon(r.g);
+      const sub=r=>{ const a=r2(r.a);
+        if(r.k==="spend") return "不记进目标，放心花";
+        if(r.k==="rest") return rows.some(x=>x.k==="g"||x.k==="d")?"不记进目标：放长期投资（例如 EPF 自愿供款、ETF），或先留着":"还没有在存的目标：放长期投资（例如 EPF 自愿供款、ETF），或先留着";
+        if(r.k==="d") return `${r.d.rate}% · 还欠 ${rm(r.max)}${a>=r.max-.005?' → <span class="gd">还清 ✓</span>':a>0?` → 还欠 ${rm(r.max-a)}`:""}`;
+        return `还差 ${rm(r.max)}${a>=r.max-.005?' → <span class="gd">存满 ✓</span>':a>0?` → ${pctStep(r.g,r.g.saved+a)}%`:""}`; };
+      const restOf=()=>{ const amtR=amt||0; return r2(amtR-rows.filter(r=>r.k!=="rest").reduce((s,r)=>s+r2(r.a),0)); };
+      const rowHTML=(r,i)=>`<div class="bn-row${r.k==="rest"?" bn-rest":""}" data-bnr="${i}"><span class="td-ic" aria-hidden="true">${ic(r)}</span><div class="bn-m"><b>${nm(r)}</b><span class="d" data-bnd="${i}">${sub(r)}</span></div>${r.k==="rest"?`<b class="bn-v" data-bnv="${i}">${rm(r.a)}</b>`:`<div class="inp bn-in"><span>RM</span><input type="number" inputmode="decimal" min="0" step="any" value="${r2(r.a)}" data-bni="${i}" aria-label="${r.k==="spend"?"留给自己花":r.k==="d"?"多还「"+esc(r.d.name)+"」":esc(r.g.name)}分多少"></div>`}<span class="ferr bn-err" data-bne="${i}"></span></div>`;
+      const errs=()=>rows.map((r,i)=>{ if(r.k==="rest") return r.a<-.005?`多分了 ${rm(-r.a)}，哪一行减少一点`:""; const el=$(`#bnList [data-bni="${i}"]`); if(!el) return "";
+        if(el.validity&&el.validity.badInput) return "请输入有效的数字"; const v=el.value.trim()===""?0:Number(el.value); if(!isFinite(v)) return "请输入有效的数字"; if(v<0) return "不能是负数";
+        if(r.k==="g"&&v>r.max+.005) return `最多 ${rm(r.max)}，再多就超过目标了`; if(r.k==="d"&&v>r.max+.005) return `最多 ${rm(r.max)}，就还清了`; return ""; });
+      const tot=()=>{ const by=k=>r2(rows.filter(r=>r.k===k).reduce((s,r)=>s+r2(r.a),0)), rest=rows.find(r=>r.k==="rest").a, P=[`自己花 ${rm(by("spend"))}`];
+        if(rows.some(r=>r.k==="g")) P.push(`存进目标 ${rm(by("g"))}`); if(rows.some(r=>r.k==="d")) P.push(`多还债 ${rm(by("d"))}`); if(rest>=.005) P.push(`剩下 ${rm(rest)}`);
+        return `一共 <b>${rm(amt)}</b>：${P.join(" · ")}`; };
+      const keep=()=>by2()>=.01, by2=()=>rows.filter(r=>r.k==="g"||r.k==="d").reduce((s,r)=>s+r2(r.a),0);
+      const paint=()=>{ if(!rows) return; const rr=rows.find(r=>r.k==="rest"); rr.a=restOf();
+        rows.forEach((r,i)=>{ const d=$(`#bnList [data-bnd="${i}"]`); if(d) d.innerHTML=sub(r); const v=$(`#bnList [data-bnv="${i}"]`); if(v) v.textContent=rm(r.a); });
+        const E=errs(); E.forEach((e,i)=>{ const x=$(`#bnList [data-bne="${i}"]`); if(x) x.textContent=e; const row=$(`#bnList [data-bnr="${i}"]`); if(row) row.classList.toggle("err",!!e); });
+        const bad=E.some(Boolean); $("#bnTot").innerHTML=bad&&rr.a<-.005?`<span class="wn">多分了 ${rm(-rr.a)}</span>，一共只有 ${rm(amt)}`:tot();
+        $("#bnNone").hidden=keep()||bad; $("#bnRe").hidden=!edited; $("#bnOk").disabled=bad||!keep(); };
+      const build=()=>{ const L=$("#bnList"); if(!(amt>0)){ rows=null; L.innerHTML=`<p class="sub bn-how">填了金额，就会看到怎么分。</p>`; $("#bnOk").disabled=true; return; }
+        rows=bonusPlan(amt,pct); edited=false; const any=rows.some(r=>r.k==="g"||r.k==="d"), noEF=!GOALS.some(g=>g.type==="emergency"&&g.status!=="paused");
+        L.innerHTML=`<p class="sub bn-how">${any?"照你排的先后顺序分（跟每个月分钱一样）：排前面的存满，才轮到下一个。":"你还没有在存的目标，也没有高利息债。"}${noEF&&any?" 你还没有「救命的钱」目标：Brader 说先存 3–6 个月的开销，再还债、存别的。":""}</p>
+          <div class="bn-rows">${rows.map(rowHTML).join("")}</div><p class="bn-tot" id="bnTot"></p>
+          <p class="sub bn-none" id="bnNone">${any?"现在没有钱分进目标或还债，不用记。":`没有要记的。<button class="linkbtn" type="button" id="bnAdd">加一个目标 ›</button>`}</p><p class="sub bn-re" id="bnRe" hidden><button class="linkbtn" type="button" id="bnReB">照 Brader 重新分</button></p>`;
+        L.querySelectorAll("[data-bni]").forEach(el=>el.addEventListener("input",()=>{ const i=+el.dataset.bni, v=el.value.trim()===""?0:cent(Number(el.value)); rows[i].a=isFinite(v)&&v>=0?v:0; edited=true; paint(); }));
+        if($("#bnAdd")) $("#bnAdd").onclick=()=>{ closeSheet(); setTimeout(()=>openAdd(),REDUCE.matches?0:170); };
+        $("#bnReB").onclick=()=>{ build(); const f=$("#bnList [data-bni]"); if(f) f.focus(); };
+        paint(); };
+      $("#sheetRoot").querySelectorAll("[data-bns]").forEach(b=>b.onclick=()=>{ src=b.dataset.bns; $("#sheetRoot").querySelectorAll("[data-bns]").forEach(x=>x.setAttribute("aria-pressed",String(x===b))); });
+      $("#sheetRoot").querySelectorAll("[data-bnp]").forEach(b=>b.onclick=()=>{ pct=+b.dataset.bnp; $("#sheetRoot").querySelectorAll("[data-bnp]").forEach(x=>x.setAttribute("aria-pressed",String(x===b))); build(); });
+      // 在格子里按 Enter：不会马上存（先看清楚怎么分），只是跳到「照这样存」
+      $("#bnForm").addEventListener("keydown",e=>{ if(e.key!=="Enter"||e.isComposing||!e.target.matches("input")) return; e.preventDefault(); const b=$("#bnOk"); if(b&&!b.disabled) b.focus(); });
+      $("#bnAmt").addEventListener("input",()=>{ fieldErr("#fBn",""); const v=cent(parseFloat($("#bnAmt").value)); amt=v>0&&v<=MAXRM?v:null; build(); });
+      $("#bnForm").onsubmit=e=>{ e.preventDefault(); if(busy) return;
+        const r=readNum("#bnAmt",{required:true,gt:0,label:"金额"}); if(r.err){ fieldErr("#fBn",r.err); $("#bnAmt").focus(); return; }
+        if(!rows||r.v!==amt){ amt=r.v; build(); }
+        if(errs().some(Boolean)||!keep()){ const i=errs().findIndex(Boolean), f=i>=0?$(`#bnList [data-bni="${i}"]`):null; if(f) f.focus(); return; }
+        busy=true; const snap=undoSnap(), view={page:VIEW.page,id:VIEW.id}, sp=r2(rows[0].a), rest=rows.find(x=>x.k==="rest").a;
+        const note=inc?`收入多出来（${monLabel(inc)}）`:src||"额外的钱";
+        const R=bonusApply(rows,note); if(inc) S.incAsk=today().slice(0,7);
+        save(); askSafe(); closeSheet(); render();
+        const P=[]; if(R.nG) P.push(`${R.nG} 个目标存了 ${rm(R.sumG)}`); if(R.nD) P.push(`多还债 ${rm(R.sumD)}`); if(sp>=.01) P.push(`自己花 ${rm(sp)}`); if(rest>=.01) P.push(`剩下 ${rm(rest)}`);
+        const done=R.full.length?`。${R.full.length>1?`${R.full.length} 个目标`:`「${R.full[0].name}」`}存满了，已经完成！`:R.cleared.length?`。「${R.cleared[0].name}」还清了！`:"";
+        if(R.full.length||R.cleared.length){ celebrate(); sfx("complete"); buzz("full"); } else sfx("coin");
+        offerUndo(`分好了 ${rm(amt)}：${P.join("，")}${done}`,snap,view);
+        if(R.win) showDebtWin(R.win,snap,view,[]); };
+      build(); }}); }
+// 首页：对完账以后问一次「上个月收入比少的月份多吗？」（「存了吗」卡还在的时候先不问）
+function incAskHTML(){ const cur=today().slice(0,7); if(!incOn()||!(S.income>0)||S.incAsk===cur) return ""; try{ if(checkDue()||backDue()) return ""; }catch(e){ return ""; } const ym=ymPrev(cur);
+  return `<section class="incbar" id="incAsk" aria-labelledby="incAskH"><span class="bb-ic" aria-hidden="true">${svgI("gift")}</span><span class="ia-t"><b id="incAskH">${monLabel(ym)}收入有超过 ${rm(S.income)} 吗？</b><span class="d">你的计划照 ${rm(S.income)} 算。超过的那部分，帮你分去目标。</span></span><span class="dbtns"><button class="btn ghost sm" type="button" data-ia="n">没有</button><button class="btn pri sm" type="button" data-ia="y">${isPh()?"有":"有，帮我分"}</button></span></section>`; }
+document.addEventListener("click",e=>{ const b=e.target&&e.target.closest?e.target.closest("#incAsk [data-ia]"):null; if(!b) return; const cur=today().slice(0,7), ym=ymPrev(cur);
+  if(b.dataset.ia==="y"){ openBonus({inc:ym}); return; }
+  const snap=undoSnap(), view={page:VIEW.page,id:VIEW.id}; S.incAsk=cur; save(); render(); offerUndo(`好，${monLabel(ym)}照计划`,snap,view); });
+// 「我的资料」：收入不固定
+function incFieldsHTML(){ const on=incOn();
+  return `<label class="spdrop incsw"><input type="checkbox" id="sVar"${on?" checked":""}><span><b>我的收入每个月不一样</b><span class="d">Grab、做生意、佣金、OT 多的人</span></span></label>
+    <div class="field" id="fLow"${on?"":" hidden"}><label for="sLow">收入少的月份大约多少</label><div class="inp"><span>RM</span><input id="sLow" type="number" inputmode="decimal" min="0" step="any" value="${on&&S.income?S.income:""}"></div><span class="sphint">全部计划都照这个数字算，差的月份也做得到。收入多的月份，首页会问你，帮你把多出来的分掉。</span><div class="ferr"></div></div>`; }
+function incBind(){ const c=$("#sVar"); if(!c) return; c.onchange=()=>{ $("#fLow").hidden=!c.checked; $("#lInc").textContent=c.checked?"平常每月收入":"每月净收入"; fieldErr("#fLow",""); if(c.checked&&!$("#sLow").value) $("#sLow").focus(); }; }
+// r0 = 收入那一格 readNum 的结果。回传 null = 有错（已经显示）
+function incRead(r0){ const on=!!$("#sVar")&&$("#sVar").checked; if(!on) return {on:false,inc:r0.v||0};
+  if(!(r0.v>0)){ fieldErr("#fInc","收入不固定的话，填平常大约多少"); $("#sInc").focus(); return null; }
+  const r=readNum("#sLow",{required:true,gt:0,label:"收入少的月份",max:1e7}), e=r.err||(r.v>r0.v?"要比平常的少（或一样）":""); fieldErr("#fLow",e); if(e){ $("#sLow").focus(); return null; }
+  return {on:true,inc:r.v,avg:r0.v}; }
+function incPut(x){ if(x.on){ S.incVar=true; S.incAvg=x.avg; S.income=x.inc; return; } S.income=x.inc; delete S.incVar; delete S.incAvg; delete S.incAsk; }
+if(/[?&]t=1(&|$)/.test(location.search)) queueMicrotask(()=>{ if(window.__B) Object.assign(window.__B,{openBonus,bonusPlan,bonusApply,incOn,incAskHTML,incClean,cleanData}); });
+
 /* ================= 帮我算开销 ================= */
 // 每月开销 = 每月的格子 + 一年一次的开销 ÷ 12（旧资料没有 year，就当 0）
 const subSum=(L,off)=>(Array.isArray(L)?L:[]).reduce((a,s)=>a+(off&&!s.no?0:Math.max(0,+s.a||0)),0); // off = 只算勾了「其实不用」的
@@ -5259,7 +5743,7 @@ const subRow=s=>`<div class="subrow${s.no?" off":""}"><input class="subn" type="
 const SPEND=[["home","房子","房租或房贷、管理费"],["car","车和交通","车贷、油钱、停车、过路费"],["food","吃饭","三餐、买菜、咖啡"],["bills","账单","水电、网络、电话"],["ins","保险","人寿、医药卡"],["parents","给父母","每月给家里的钱"],["fun","娱乐","逛街、看戏、旅行"],["other","其他","卡债还款、孩子、其他"]];
 function openSpend(opt){ opt=opt||{}; const cur=opt.vals||S.spend||{}, inc0=opt.inc||S.income||"", dm=liveDebts().reduce((a,d)=>a+d.min,0);
   modal({title:"帮我算开销",sub:"估一个大概就好，两分钟填完。",form:"spForm",
-    body:`<div class="field" id="fSpI"><label for="spI">每月净收入</label><div class="inp"><span>RM</span><input id="spI" type="number" inputmode="decimal" min="0" step="any" value="${inc0}"></div><div class="ferr"></div></div>
+    body:`<div class="field" id="fSpI"><label for="spI">${incOn()?"收入少的月份":"每月净收入"}</label><div class="inp"><span>RM</span><input id="spI" type="number" inputmode="decimal" min="0" step="any" value="${inc0}"></div><div class="ferr"></div></div>
       <div class="two">${SPEND.map(([k,n,h])=>`<div class="field" id="fSp_${k}"><label for="sp_${k}">${n}</label><div class="inp"><span>RM</span><input id="sp_${k}" type="number" inputmode="decimal" min="0" step="any" placeholder="0" value="${cur[k]||""}"></div><span class="sphint">${h}</span><div class="ferr"></div></div>`).join("")}</div>
       <div class="field subs" id="fSubs"><label>订阅 <span class="opt-t">（每月，可以不填）</span></label><div class="subchips" role="group" aria-label="加一个订阅">${SUBS.map(n=>`<button type="button" class="chip subadd" data-sub="${esc(n)}">＋ ${esc(n)}</button>`).join("")}</div><div id="subRows">${(Array.isArray(cur.subs)?cur.subs:[]).map(subRow).join("")}</div><p class="subsum" id="subSum" aria-live="polite"></p><span class="sphint">填了这里，「娱乐」就不要再算订阅。勾「其实不用」，看取消了能早多久存够。</span><div class="ferr"></div></div>
       <div class="field" id="fSp_year"><label for="sp_year">一年一次的开销（一年加起来）</label><div class="inp"><span>RM</span><input id="sp_year" type="number" inputmode="decimal" min="0" step="any" placeholder="0" value="${cur.year||""}"></div><span class="sphint">路税、车险、年缴保险、过年、开学。上面每月格子已经算进去的，还有已经开了目标的（例如旅行），不要再填。</span><div class="ferr"></div></div>
@@ -5300,7 +5784,7 @@ function showSpend(vals,inc,opt){ const total=spendTotal(vals), yrM=Math.round((
     onMount:()=>{ $("#spTry").addEventListener("input",e=>{ const a=+e.target.value; $("#spAmt").textContent=rm(a); $("#spOut").innerHTML=out(a); });
       $("#spBack").onclick=()=>openSpend(Object.assign({},opt,{vals,inc}));
       $("#spSave").onclick=()=>{ const drop=!!($("#spDrop")&&$("#spDrop").checked), V=drop?Object.assign({},vals,{subs:vals.subs.filter(s=>!s.no)}):vals; if(V.subs&&!V.subs.length) delete V.subs;
-        S.income=inc; S.expense=Math.round(spendTotal(V)*100)/100; S.spend=Object.assign({},V,{d:today()}); if(debtList().length) rebaseDebt(); save(); closeSheet(); toast("开销已保存"); render(); if(opt.goal&&opt.setup) maybeEFFix(()=>openSetup(opt.goal,Object.assign({res:1},opt.setup))); else maybeEFFix(); }; }});
+        S.income=inc; if(incOn()&&inc>S.incAvg) S.incAvg=inc; S.expense=Math.round(spendTotal(V)*100)/100; S.spend=Object.assign({},V,{d:today()}); if(debtList().length) rebaseDebt(); save(); closeSheet(); toast("开销已保存"); render(); if(opt.goal&&opt.setup) maybeEFFix(()=>openSetup(opt.goal,Object.assign({res:1},opt.setup))); else maybeEFFix(); }; }});
 }
 
 /* ================= 公开版：问收入、发薪日提醒、主屏幕、搬资料、备份提醒、分享 ================= */
@@ -5321,9 +5805,12 @@ const OB=(()=>{ try{ return JSON.parse(localStorage.getItem(OBKEY)||"{}")||{}; }
 function obSet(k,v){ OB[k]=v; try{ localStorage.setItem(OBKEY,JSON.stringify(OB)); }catch(e){} }
 // 「本月计划」（mplan）是网站自己记的，不算新资料
 const dataSig=()=>{ const s=canon({S:Object.assign({},S,{lastBackup:0,mplan:0}),goals:GOALS}); let h=5381; for(let i=0;i<s.length;i++) h=(Math.imul(h,33)^s.charCodeAt(i))>>>0; return s.length+"-"+h; };
-// 要备份：有存钱（或已存金额）以后还没备份过；备份过的话，有新资料而且离上次备份 7 天以上
+// 要备份：有存钱（或已存金额）以后还没备份过；备份过的话，有新资料而且离上次备份 30 天以上（第 24 轮：7 天太常提醒）
+// 按过「先不用」：安静 30 天（OB.bkSkip 存日期；旧版存的是资料签名，照旧比对）
+const BK_DAYS=30;
 const needBackup=()=>{ if(!GOALS.length) return false; const s=dataSig(); if(OB.bk===s||OB.bkSkip===s) return false;
-  if(!S.lastBackup) return GOALS.some(g=>g.saved>0||(g.log||[]).some(l=>!l.base)); return daysAgo(S.lastBackup)>=7; };
+  if(typeof OB.bkSkip==="string"&&YMDRE.test(OB.bkSkip)&&daysAgo(OB.bkSkip)<BK_DAYS) return false;
+  if(!S.lastBackup) return GOALS.some(g=>g.saved>0||(g.log||[]).some(l=>!l.base)); return daysAgo(S.lastBackup)>=BK_DAYS; };
 // 请浏览器不要自动清掉这个网站的资料（不会跳窗口，答不答应由浏览器决定，画面上不说）
 function askPersist(){ if(OB.persist) return; try{ const st=navigator.storage; if(st&&typeof st.persist==="function"&&GOALS.some(g=>g.saved>0)){ obSet("persist",1); const r=st.persist(); if(r&&r.catch) r.catch(()=>{}); } }catch(e){} }
 let BIP=null;
@@ -5357,9 +5844,9 @@ function openSetup(g,o={}){ const pay=!!o.pay, N=pay?2:1, tag=k=>N>1?` <span cla
     f.onsubmit=e=>e.preventDefault(); bindPayForm(); const d=$("#cPay [aria-pressed=true]"); if(d&&!isPh()) d.focus(); };
   const next=()=>{ if(pay) step2(); else closeSheet(); };
   modal({title:"这个目标难不难？"+tag(1),sub:"填两个数字就能算。资料只存在你的设备里。",form:"incForm",focus:isPh()?"#oGo":null,
-    body:`<div class="two"><div class="field" id="fOI"><label for="oI">每月净收入</label><div class="inp"><span>RM</span><input id="oI" type="number" inputmode="decimal" min="0" step="any" placeholder="4000" value="${o.res&&S.income?S.income:""}"></div><div class="ferr"></div></div>
+    body:`<div class="two"><div class="field" id="fOI"><label for="oI">${incOn()?"收入少的月份":"每月净收入"}</label><div class="inp"><span>RM</span><input id="oI" type="number" inputmode="decimal" min="0" step="any" placeholder="4000" value="${o.res&&S.income?S.income:""}"></div><div class="ferr"></div></div>
       <div class="field" id="fOE"><label for="oE">每月开销</label><div class="inp"><span>RM</span><input id="oE" type="number" inputmode="decimal" min="0" step="any" placeholder="2500" value="${o.res&&S.income?S.expense:""}"></div><div class="ferr"></div></div></div>
-      <p class="sub" style="margin:0">净收入是扣完 EPF、SOCSO、所得税之后真正进户口的钱。不知道开销多少？<button class="linkbtn" type="button" id="oSpend">帮我算</button></p>
+      <p class="sub" style="margin:0">净收入是扣完 EPF、SOCSO、所得税之后真正进户口的钱。${incOn()?"":"收入每个月不一样？先填收入少的月份。"}不知道开销多少？<button class="linkbtn" type="button" id="oSpend">帮我算</button></p>
       <div id="oRes" aria-live="polite"></div>`,
     foot:`<button class="btn ghost" type="button" id="oSkip">先跳过</button><button class="btn pri" type="submit" id="oGo">算一下</button>`,
     onMount:()=>{ const btn=$("#oGo");
@@ -5369,7 +5856,7 @@ function openSetup(g,o={}){ const pay=!!o.pay, N=pay?2:1, tag=k=>N>1?` <span cla
       $("#incForm").onsubmit=e=>{ e.preventDefault(); if(res){ next(); return; }
         const a=readNum("#oI",{required:true,gt:0,label:"每月净收入",max:1e7}), b=readNum("#oE",{required:true,min:0,label:"每月开销",max:1e7});
         fieldErr("#fOI",a.err||""); fieldErr("#fOE",b.err||""); if(a.err){ $("#oI").focus(); return; } if(b.err){ $("#oE").focus(); return; }
-        S.income=a.v; S.expense=b.v; save(); render();
+        S.income=a.v; if(incOn()&&a.v>S.incAvg) S.incAvg=a.v; S.expense=b.v; save(); render();
         let sync=true; maybeEFFix(()=>{ if(sync) show(); else openSetup(g,{pay,res:1}); }); sync=false; }; // 救命的钱要改金额的话，先问那个，回来再接着
       if(o.res&&S.income) show();
     }});
@@ -5385,7 +5872,7 @@ function keepRows(){
     rows=[home]; // 第 13 轮：发薪日提醒只在「我的 → 发薪日」（同一个窗口，不放两次）
   }
   if(S.spend&&S.spend.d&&daysAgo(S.spend.d)>=90) rows.push(row("kSpend","clock","开销 3 个月没复查了","花费有变的话，每月能存多少也会变。","复查"));
-  if(needBackup()) rows.push(row("kBak","save","有新资料还没备份","下载一份，换手机或资料不见时可以一键恢复。","下载"));
+  if(needBackup()) rows.push(kbBakRow());
   return rows.filter(Boolean); }
 function keepHTML(){ if(isPh()) return ""; const rows=keepRows(); if(!rows.length) return "";
   return `<section class="card mt todo keep" id="keep"><div class="chead"><div><h2>留住你的计划</h2></div><button class="kx" type="button" id="kOff" aria-label="先不用">×</button></div>${rows.join("")}</section>`;
@@ -5393,7 +5880,7 @@ function keepHTML(){ if(isPh()) return ""; const rows=keepRows(); if(!rows.lengt
 function bindKeep(){ const on=(id,f)=>{ const el=$(id); if(el) el.onclick=f; };
   on("#kCal",openCal); on("#kBak",downloadBackup); on("#kSpend",()=>openSpend());
   on("#kHome",()=>{ if(BIP){ const p=BIP; BIP=null; p.prompt(); p.userChoice.then(c=>{ if(c&&c.outcome==="accepted") obSet("home",1); softRender(); }).catch(()=>{}); } else openHome(); });
-  on("#kOff",()=>{ obSet("keepOff",1); obSet("bkSkip",dataSig()); render(); }); }
+  on("#kOff",()=>{ obSet("keepOff",1); obSet("bkSkip",today()); render(); }); }
 
 /* 发薪日提醒：做成日历文件，提醒里不写金额 */
 const PAY_T="发薪日：先存钱给未来的自己", PAY_D="打开 Brader 财务目标，把这个月要存的钱存进去：";
@@ -5445,7 +5932,7 @@ function askPay(){ if(payDay()||OB.payAsk||GOALS.length!==1) return; clearTimeou
 /* 加到主屏幕。iPhone 主屏幕上的 App 和 Safari 资料是分开的，所以先复制资料再搬过去 */
 const CODEHD="BRADER1:";
 function toCode(){ const b=new TextEncoder().encode(JSON.stringify(saveObj())); let s=""; for(let i=0;i<b.length;i+=8192) s+=String.fromCharCode.apply(null,b.subarray(i,i+8192)); return CODEHD+btoa(s); }
-function fromCode(t){ const c=String(t||"").replace(/\s+/g,""); if(!c.startsWith(CODEHD)) throw 0; const s=atob(c.slice(CODEHD.length)), b=new Uint8Array(s.length); for(let i=0;i<s.length;i++) b[i]=s.charCodeAt(i); const r=loadData(new TextDecoder().decode(b)); if(r.bad) throw 0; return r.v; }
+function fromCode(t){ const c=(String(t||"").replace(/\s+/g,"").match(/BRADER1:[A-Za-z0-9+\/=]+/)||[""])[0]; if(!c.startsWith(CODEHD)) throw 0; const s=atob(c.slice(CODEHD.length)), b=new Uint8Array(s.length); for(let i=0;i<s.length;i++) b[i]=s.charCodeAt(i); const r=loadData(new TextDecoder().decode(b)); if(r.bad) throw 0; return r.v; }
 async function copyText(t){ try{ await navigator.clipboard.writeText(t); return true; }catch(e){}
   try{ const a=document.createElement("textarea"); a.value=t; a.setAttribute("readonly",""); a.style.cssText="position:fixed;top:0;left:0;opacity:0"; ($("#shade")||document.body).appendChild(a); a.select(); a.setSelectionRange(0,t.length); const r=document.execCommand("copy"); a.remove(); return r; }catch(e){ return false; } }
 function openPaste(code){
@@ -5455,14 +5942,14 @@ function openPaste(code){
     onMount:()=>{ $("#pNo").onclick=closeSheet; $("#pGo").onclick=()=>{ try{ askRestore(fromCode($("#pCode").value)); }catch(e){ fieldErr("#fCode","这不是规划器的资料，请回去再复制一次"); } }; }});
 }
 async function pasteRestore(){ let t=""; try{ t=await navigator.clipboard.readText(); }catch(e){}
-  const has=t&&t.trim().startsWith(CODEHD);
+  const has=!!t&&t.includes(CODEHD);
   if(has&&hasData()) return openPaste(t.trim()); // 这里已经有资料（目标或债）：先让用户看到「会被取代」，按了才换
   if(has){ let d=null; try{ d=fromCode(t); }catch(e){} if(d&&askRestore(d)){ copyText("").catch(()=>{}); return; } if(d) return; }
   openPaste(); }
 /* 第一次存钱之后，问一次怎么把资料保住（每台设备只问一次） */
 function safeKind(){ if(OB.safeAsk||!GOALS.length) return ""; if(INAPP) return "inapp"; if(IOS&&!STANDALONE&&!OB.home) return "ios"; return needBackup()?"backup":""; }
 let SAFET=0;
-function askSafe(){ askPersist(); clearTimeout(SAFET); let n=0; const tick=()=>{ const k=safeKind(); if(!k) return; if($("#pzStage")||$("#shade")||$("#toastRoot .tact")){ if(++n<100) SAFET=setTimeout(tick,250); return; } showSafe(k); }; SAFET=setTimeout(tick,600); }
+function askSafe(){ askPersist(); clearTimeout(SAFET); let n=0; const tick=()=>{ const k=safeKind(); if(!k) return; if($("#pzStage")||$("#shade")||$(".flyamt")||$("#toastRoot .tact")){ if(++n<100) SAFET=setTimeout(tick,250); return; } showSafe(k); }; SAFET=setTimeout(tick,600); }
 function showSafe(k){ obSet("safeAsk",1);
   const T={ios:["先把资料保住","你的资料只存在这台手机，没有上传到任何地方。<b>iPhone 的 Safari 超过 7 天没打开这个网站，资料可能会被清掉。</b>加到主屏幕之后就安全多了。","加到主屏幕"],
     inapp:["这里存不稳资料","你现在用的是 App 里面的浏览器，<b>资料可能留不住。</b>换到 Safari 或 Chrome 打开，再继续存钱。","看怎么做"],
@@ -5569,7 +6056,7 @@ if(window.matchMedia) matchMedia("(min-width:961px)").addEventListener("change",
 if(PHQ.addEventListener) PHQ.addEventListener("change",()=>{ applyPh(); closeSheet(); ENTER=true; render(); });
 try{ const w=navRead(); if(w) VIEW=w; const st=history.state; history.replaceState({page:VIEW.page,id:VIEW.id||null,i:st&&+st.i>0?+st.i:0},"",navURL(VIEW.page,VIEW.id)); }catch(e){}
 try{ const r=JSON.parse(sessionStorage.getItem("brader-ptr")||"null"); sessionStorage.removeItem("brader-ptr"); if(r&&r.v&&r.v.page&&isPh()){ VIEW=r.v; PZSEG=r.seg||PZSEG; PZT=r.t||PZT; PZPREV=r.prev||null; } }catch(e){}
-try{ if(!BROKEN&&notePlan()) save(); }catch(e){} // 新的月份：上个月的计划留着对账
+try{ if(!BROKEN&&(notePlan()||!CLOUD&&LS_LAST!=null&&LS_LAST!==JSON.stringify(saveObj()))) save(); }catch(e){} // 新的月份：上个月的计划留着对账
 render();
 initCloud();
 watchFX();
